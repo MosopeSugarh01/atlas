@@ -26,13 +26,17 @@ describe("RBAC Permission Engine", () => {
     expect(permissions).not.toContain(PERMISSIONS.ORGANIZATION_MANAGE);
   });
 
-  it("should grant direct report and approval permissions to manager", () => {
+  it("should grant approval permissions to manager without org-wide employee visibility", () => {
     const permissions = resolveRolePermissions("manager");
-    expect(permissions).toContain(PERMISSIONS.EMPLOYEES_VIEW);
     expect(permissions).toContain(PERMISSIONS.LEAVE_APPROVE);
     expect(permissions).toContain(PERMISSIONS.LEAVE_VIEW);
     expect(permissions).toContain(PERMISSIONS.LEAVE_CREATE);
+    // Phase 2: direct-report visibility is a database scope rule
+    // (employees SELECT RLS: manager_id = auth_employee_id()),
+    // NOT the org-wide employees.view permission.
+    expect(permissions).not.toContain(PERMISSIONS.EMPLOYEES_VIEW);
     expect(permissions).not.toContain(PERMISSIONS.EMPLOYEES_CREATE);
+    expect(permissions).not.toContain(PERMISSIONS.EMPLOYEES_UPDATE);
     expect(permissions).not.toContain(PERMISSIONS.ORGANIZATION_MANAGE);
   });
 

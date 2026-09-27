@@ -55,10 +55,12 @@ WHERE key NOT IN ('organization.manage')
 ON CONFLICT DO NOTHING;
 
 -- Manager
+-- NOTE (Phase 2): managers intentionally do NOT receive employees.view.
+-- Direct-report visibility is a scope rule enforced by the employees SELECT RLS policy
+-- (manager_id = auth_employee_id()), not an org-wide permission.
 INSERT INTO public.role_permissions (role_id, permission_id)
 SELECT '20000000-0000-0000-0000-000000000003', id FROM public.permissions
 WHERE key IN (
-    'employees.view',
     'leave.view',
     'leave.create',
     'leave.approve',
