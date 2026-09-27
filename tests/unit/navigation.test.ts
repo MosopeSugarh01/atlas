@@ -36,6 +36,8 @@ describe("Role-Aware Navigation Filtering", () => {
     expect(allTitles).toContain("Leave");
     expect(allTitles).not.toContain("Organization Settings");
     expect(allTitles).not.toContain("Departments");
+    // Phase 2: managers do not hold employees.view and must not see the org directory.
+    expect(allTitles).not.toContain("Employees Directory");
   });
 
   it("should show full organization administration to organization_admin", () => {

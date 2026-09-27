@@ -67,8 +67,10 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<RoleType, PermissionKey[]> = {
     PERMISSIONS.ANALYTICS_VIEW,
     PERMISSIONS.USERS_MANAGE,
   ],
+  // NOTE (Phase 2): managers intentionally do NOT hold EMPLOYEES_VIEW.
+  // Direct-report visibility is a database scope rule (employees SELECT RLS:
+  // manager_id = auth_employee_id()), not an organization-wide permission.
   manager: [
-    PERMISSIONS.EMPLOYEES_VIEW,
     PERMISSIONS.LEAVE_VIEW,
     PERMISSIONS.LEAVE_CREATE,
     PERMISSIONS.LEAVE_APPROVE,

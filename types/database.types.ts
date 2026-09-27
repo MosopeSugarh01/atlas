@@ -60,6 +60,9 @@ export type Employee = {
   last_name: string;
   email: string;
   phone: string | null;
+  address: string | null;
+  emergency_contact_name: string | null;
+  emergency_contact_phone: string | null;
   job_title: string | null;
   department_id: string | null;
   manager_id: string | null;
@@ -197,6 +200,9 @@ export type Database = {
           last_name: string;
           email: string;
           phone?: string | null;
+          address?: string | null;
+          emergency_contact_name?: string | null;
+          emergency_contact_phone?: string | null;
           job_title?: string | null;
           department_id?: string | null;
           manager_id?: string | null;
@@ -216,6 +222,9 @@ export type Database = {
           last_name?: string;
           email?: string;
           phone?: string | null;
+          address?: string | null;
+          emergency_contact_name?: string | null;
+          emergency_contact_phone?: string | null;
           job_title?: string | null;
           department_id?: string | null;
           manager_id?: string | null;
