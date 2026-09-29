@@ -1,4 +1,6 @@
 import { requireAuth } from "@/lib/auth/server";
+import { createClient } from "@/lib/supabase/server";
+import { cn } from "@/lib/utils/cn";
 import { formatFullName, formatRoleLabel } from "@/lib/utils/format";
 import { StatCard } from "@/components/shared/StatCard";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -343,6 +345,10 @@ export default async function DashboardPage() {
   }
 
   // 4. Organization Admin Dashboard Foundation (Section 16)
+  const overview = organization
+    ? await loadOrganizationOverview(organization.id)
+    : null;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -360,29 +366,35 @@ export default async function DashboardPage() {
       </div>
 
       {/* Overview Stat Cards */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <StatCard
           title="Total Employees"
-          value="48"
-          description="Enrolled in organization"
+          value={overview ? overview.employeeCount : "Unavailable"}
+          description={
+            overview
+              ? "Enrolled in organization"
+              : "Employee records could not be loaded"
+          }
           icon={Users}
         />
         <StatCard
           title="Departments"
-          value="6"
-          description="Active organizational units"
+          value={overview ? overview.activeDepartmentCount : "Unavailable"}
+          description={
+            overview
+              ? "Active organizational units"
+              : "Department records could not be loaded"
+          }
           icon={Building2}
         />
         <StatCard
-          title="Pending Requests"
-          value="5"
-          description="Cross-department HR tickets"
-          icon={LifeBuoy}
-        />
-        <StatCard
           title="Active Users"
-          value="42"
-          description="Active profile credentials"
+          value={overview ? overview.activeUserCount : "Unavailable"}
+          description={
+            overview
+              ? "Active profile credentials"
+              : "Profile records could not be loaded"
+          }
           icon={CheckCircle2}
         />
       </div>
@@ -395,22 +407,32 @@ export default async function DashboardPage() {
             <CardDescription>Departmental distribution & system status</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
-            <div className="flex justify-between items-center text-xs py-2 border-b">
-              <span className="font-medium text-foreground">Engineering</span>
-              <span className="text-muted-foreground">18 Employees</span>
-            </div>
-            <div className="flex justify-between items-center text-xs py-2 border-b">
-              <span className="font-medium text-foreground">Product & Design</span>
-              <span className="text-muted-foreground">8 Employees</span>
-            </div>
-            <div className="flex justify-between items-center text-xs py-2 border-b">
-              <span className="font-medium text-foreground">Operations & HR</span>
-              <span className="text-muted-foreground">10 Employees</span>
-            </div>
-            <div className="flex justify-between items-center text-xs py-2">
-              <span className="font-medium text-foreground">Sales & Marketing</span>
-              <span className="text-muted-foreground">12 Employees</span>
-            </div>
+            {!overview ? (
+              <p className="text-xs text-muted-foreground">
+                Workforce distribution could not be loaded. Please refresh to try again.
+              </p>
+            ) : overview.departments.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                No departments yet. Create a department to see how your workforce is
+                distributed.
+              </p>
+            ) : (
+              overview.departments.map((department, index) => (
+                <div
+                  key={department.id}
+                  className={cn(
+                    "flex justify-between items-center text-xs py-2",
+                    index < overview.departments.length - 1 && "border-b"
+                  )}
+                >
+                  <span className="font-medium text-foreground">{department.name}</span>
+                  <span className="text-muted-foreground">
+                    {department.employeeCount}{" "}
+                    {department.employeeCount === 1 ? "Employee" : "Employees"}
+                  </span>
+                </div>
+              ))
+            )}
           </CardContent>
         </Card>
 
@@ -447,4 +469,122 @@ export default async function DashboardPage() {
       </div>
     </div>
   );
+}
+
+type DepartmentHeadcount = {
+  id: string;
+  name: string;
+  employeeCount: number;
+};
+
+type OrganizationOverview = {
+  employeeCount: number;
+  activeDepartmentCount: number;
+  activeUserCount: number;
+  departments: DepartmentHeadcount[];
+};
+
+/**
+ * Loads the signed-in organization's real headcount figures.
+ * Returns null when any query fails so the dashboard can say so
+ * instead of showing a number it cannot substantiate.
+ */
+async function loadOrganizationOverview(
+  organizationId: string
+): Promise<OrganizationOverview | null> {
+  const supabase = createClient();
+
+  const [employeeCountResult, departmentResult, activeUserCountResult] =
+    await Promise.all([
+      supabase
+        .from("employees")
+        .select("id", { count: "exact", head: true })
+        .eq("organization_id", organizationId),
+      supabase
+        .from("departments")
+        .select("id, name")
+        .eq("organization_id", organizationId)
+        .eq("status", "active")
+        .order("name", { ascending: true }),
+      supabase
+        .from("profiles")
+        .select("id", { count: "exact", head: true })
+        .eq("organization_id", organizationId)
+        .eq("status", "active"),
+    ]);
+
+  if (
+    employeeCountResult.error ||
+    departmentResult.error ||
+    activeUserCountResult.error
+  ) {
+    console.error("[dashboard overview error]:", {
+      employees: employeeCountResult.error,
+      departments: departmentResult.error,
+      profiles: activeUserCountResult.error,
+    });
+    return null;
+  }
+
+  const activeDepartments = (departmentResult.data ?? []) as Array<{
+    id: string;
+    name: string;
+  }>;
+
+  const departments = await loadDepartmentHeadcounts(
+    organizationId,
+    activeDepartments
+  );
+
+  if (!departments) {
+    return null;
+  }
+
+  return {
+    employeeCount: employeeCountResult.count ?? 0,
+    activeDepartmentCount: activeDepartments.length,
+    activeUserCount: activeUserCountResult.count ?? 0,
+    departments,
+  };
+}
+
+/**
+ * Counts employees per active department in memory. Skips the row fetch
+ * entirely when the organization has no active departments.
+ */
+async function loadDepartmentHeadcounts(
+  organizationId: string,
+  activeDepartments: Array<{ id: string; name: string }>
+): Promise<DepartmentHeadcount[] | null> {
+  if (activeDepartments.length === 0) {
+    return [];
+  }
+
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("employees")
+    .select("department_id")
+    .eq("organization_id", organizationId);
+
+  if (error) {
+    console.error("[dashboard department headcount error]:", error);
+    return null;
+  }
+
+  const countsByDepartment = new Map<string, number>();
+  for (const employee of (data ?? []) as Array<{ department_id: string | null }>) {
+    if (!employee.department_id) {
+      continue;
+    }
+    countsByDepartment.set(
+      employee.department_id,
+      (countsByDepartment.get(employee.department_id) ?? 0) + 1
+    );
+  }
+
+  return activeDepartments.map((department) => ({
+    id: department.id,
+    name: department.name,
+    employeeCount: countsByDepartment.get(department.id) ?? 0,
+  }));
 }
