@@ -269,6 +269,7 @@ export function EmployeeTable({
 
       {/* Employee Create / Edit Dialog */}
       <EmployeeDialog
+        key={selectedEmp?.id ?? "new"}
         open={isDialogOpen}
         onOpenChange={setIsDialogOpen}
         employee={selectedEmp}
