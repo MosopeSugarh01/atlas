@@ -7,7 +7,7 @@ import { ActionResult } from "@/types/auth.types";
 import { Employee } from "@/types/database.types";
 import { selfServiceProfileSchema } from "../validations/self-service.schema";
 import { applyOwnEmployeeScope, toSelfServiceUpdate } from "../self-service";
-import { sanitizeErrorMessage } from "@/lib/utils/error";
+import { rethrowIfRedirect, sanitizeErrorMessage } from "@/lib/utils/error";
 
 export async function updateMyEmployeeProfileAction(
   rawData: unknown
@@ -73,6 +73,7 @@ export async function updateMyEmployeeProfileAction(
       data: updatedEmployee as Employee,
     };
   } catch (error) {
+    rethrowIfRedirect(error);
     console.error("[updateMyEmployeeProfileAction fatal]:", error);
     return {
       success: false,

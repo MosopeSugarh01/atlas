@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { requirePermission } from "@/lib/auth/server";
 import { ActionResult } from "@/types/auth.types";
-import { sanitizeErrorMessage } from "@/lib/utils/error";
+import { rethrowIfRedirect, sanitizeErrorMessage } from "@/lib/utils/error";
 import {
   EMPLOYEE_IMPORT_PERMISSION,
   EmployeeImportInsert,
@@ -62,7 +62,7 @@ export async function previewEmployeeImportAction(
       data: toEmployeeImportPreview(prepared.fileName, prepared.validation),
     };
   } catch (error) {
-    rethrowNavigationError(error);
+    rethrowIfRedirect(error);
     console.error("[previewEmployeeImportAction fatal]:", error);
     return {
       success: false,
@@ -131,7 +131,7 @@ export async function commitEmployeeImportAction(
       },
     };
   } catch (error) {
-    rethrowNavigationError(error);
+    rethrowIfRedirect(error);
     console.error("[commitEmployeeImportAction fatal]:", error);
     return {
       success: false,
@@ -280,13 +280,4 @@ function stampImportRows(
     employment_status: row.employment_status,
     start_date: row.start_date,
   }));
-}
-
-function rethrowNavigationError(error: unknown): void {
-  if (typeof error === "object" && error !== null && "digest" in error) {
-    const digest = (error as { digest?: unknown }).digest;
-    if (typeof digest === "string" && digest.startsWith("NEXT_REDIRECT")) {
-      throw error;
-    }
-  }
 }

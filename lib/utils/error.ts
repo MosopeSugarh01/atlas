@@ -19,6 +19,19 @@ export class AppError extends Error {
   }
 }
 
+/** Next.js redirect() throws; action try/catch blocks must let it propagate. */
+export function rethrowIfRedirect(error: unknown): void {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "digest" in error &&
+    typeof (error as { digest: unknown }).digest === "string" &&
+    (error as { digest: string }).digest.startsWith("NEXT_REDIRECT")
+  ) {
+    throw error;
+  }
+}
+
 export function sanitizeErrorMessage(error: unknown): string {
   if (error instanceof AppError) {
     return error.userMessage;

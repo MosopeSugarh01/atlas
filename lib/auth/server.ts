@@ -4,6 +4,7 @@ import { CurrentUserSession } from "@/types/auth.types";
 import { resolveRolePermissions, hasPermission } from "@/lib/permissions/rbac";
 import { PermissionKey } from "@/types/permissions.types";
 import { RoleType, Profile, Organization } from "@/types/database.types";
+import { readEmploymentAccess } from "@/lib/auth/employment-access";
 
 /**
  * Retrieves current authenticated user session including their Profile and Organization records.
@@ -75,9 +76,31 @@ export async function getCurrentUser(): Promise<CurrentUserSession | null> {
  */
 export async function requireAuth(): Promise<CurrentUserSession> {
   const session = await getCurrentUser();
-  if (!session || !session.profile) {
+  if (!session) {
     redirect("/login");
   }
+
+  // Check employment access before treating a missing profile as a plain
+  // login redirect. After the restrictive policies hide profiles, a suspended
+  // or offboarded user still has a Supabase Auth session and getCurrentUser
+  // returns profile: null. The role on the session is not consulted.
+  // signOut({ scope: "global" }) revokes refresh tokens. The access JWT is
+  // still valid until it expires, which is why the RLS policies also refuse
+  // this user. Cookie removal works from a Server Action; a Server Component
+  // render may not be able to write cookies, and middleware clears them on
+  // the next document request.
+  const supabase = createClient();
+  const access = await readEmploymentAccess(supabase);
+  if (access.blocked || access.checkFailed) {
+    await supabase.auth.signOut({ scope: "global" });
+    const reason = access.checkFailed ? "employment-access-check" : "employment-access";
+    redirect(`/login?error=${reason}`);
+  }
+
+  if (!session.profile) {
+    redirect("/login");
+  }
+
   return session;
 }
 

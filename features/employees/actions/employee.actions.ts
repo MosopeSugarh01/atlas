@@ -10,7 +10,7 @@ import {
   createEmployeeSchema,
   updateEmployeeSchema,
 } from "../validations/employee.schema";
-import { sanitizeErrorMessage } from "@/lib/utils/error";
+import { rethrowIfRedirect, sanitizeErrorMessage } from "@/lib/utils/error";
 
 export async function createEmployeeAction(
   rawData: unknown
@@ -151,6 +151,7 @@ export async function createEmployeeAction(
       data: newEmployee as Employee,
     };
   } catch (error) {
+    rethrowIfRedirect(error);
     console.error("[createEmployeeAction fatal]:", error);
     return {
       success: false,
@@ -308,6 +309,7 @@ export async function updateEmployeeAction(
       data: updatedEmployee as Employee,
     };
   } catch (error) {
+    rethrowIfRedirect(error);
     console.error("[updateEmployeeAction fatal]:", error);
     return {
       success: false,
