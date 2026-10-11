@@ -4,9 +4,14 @@
 -- and foreign keys against PostgreSQL.
 --
 -- Prerequisites (a local Postgres with a Supabase-shaped auth stub is enough):
---   * Migrations applied in order, including 20260102000000_phase2_employee_access.sql
+--   * Migrations applied in order through 20260105000000_phase2_employee_status_access.sql
+--   * supabase/seed/seed.sql, which sections 1-5 and the active-admin writes in
+--     section 11 require
 --   * auth.users(id uuid primary key) and auth.uid() reading request.jwt.claim.sub
 --   * an "authenticated" role with DML on public tables and EXECUTE on public/auth functions
+--   * a "service_role" role with BYPASSRLS and the same table grants, for the
+--     controlled recovery in section 11.7. The Supabase service_role has this.
+--     Section 11 talks to PostgreSQL as that role. It does not boot Next.js.
 --
 -- The script inserts fixtures, asserts, and ROLLBACKs. A failed assertion raises.
 --
@@ -914,6 +919,612 @@ BEGIN
   END IF;
   SELECT count(*) INTO n FROM public.employees WHERE id = 'e2222222-2222-2222-2222-222222222222';
   IF n <> 1 THEN RAISE EXCEPTION 'FAIL: reactivated employee cannot see own row (count=%)', n; END IF;
+END $$;
+
+RESET ROLE;
+
+-- 11. Direct authenticated coverage of every RLS table -------------------------
+-- Covers 20260105000000_phase2_employee_status_access.sql beyond section 10.
+-- Every denial below is a SQL session: SET ROLE authenticated and
+-- request.jwt.claim.sub set to the caller's auth user id. That is the session
+-- PostgREST opens for a still-valid access token. No Next.js process is involved.
+--
+-- The duplicate-user query is the same SELECT as
+-- supabase/verification/employee_user_id_duplicates.sql. It does not write.
+
+-- 11.0 The read-only duplicate detector finds the intentional cross-organization
+-- link from section 10, and that link does not block the Alpha employee.
+DO $$
+DECLARE n int;
+BEGIN
+  SELECT count(*) INTO n
+  FROM (
+    SELECT e.user_id
+    FROM public.employees e
+    WHERE e.user_id IS NOT NULL
+    GROUP BY e.user_id
+    HAVING count(*) > 1
+  ) duplicates
+  WHERE user_id = '44444444-4444-4444-4444-444444444444';
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'FAIL: duplicate user_id query missed the intentional two-organization link (count=%)', n;
+  END IF;
+END $$;
+
+SET ROLE authenticated;
+SELECT pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+DO $$
+BEGIN
+  IF public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: cross-organization duplicate user_id blocked the caller';
+  END IF;
+  IF auth.uid() <> '44444444-4444-4444-4444-444444444444' THEN
+    RAISE EXCEPTION 'FAIL: authenticated JWT identity was not the employee under test';
+  END IF;
+END $$;
+
+-- 11.1 An active organization admin keeps the writes their existing policies allow.
+SELECT pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+DO $$
+DECLARE n int;
+BEGIN
+  IF public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: active organization admin is blocked before section 11 writes';
+  END IF;
+
+  UPDATE public.organizations SET industry = 'Access Probe' WHERE id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  IF NOT FOUND THEN RAISE EXCEPTION 'FAIL: active organization admin could not update their organization'; END IF;
+
+  UPDATE public.profiles SET first_name = 'Ada' WHERE id = '11111111-1111-1111-1111-111111111111';
+  IF NOT FOUND THEN RAISE EXCEPTION 'FAIL: active organization admin could not update their profile'; END IF;
+
+  INSERT INTO public.departments (id, organization_id, name)
+  VALUES ('dddddddd-dddd-dddd-dddd-dddddddddddd', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'Access Probe');
+
+  INSERT INTO public.roles (id, organization_id, name, description, is_system_role)
+  VALUES ('9a000000-0000-0000-0000-0000000000e1', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+          'access_probe', 'Section 11 custom role', FALSE);
+  UPDATE public.roles SET description = 'Section 11 custom role renamed'
+  WHERE id = '9a000000-0000-0000-0000-0000000000e1';
+  IF NOT FOUND THEN RAISE EXCEPTION 'FAIL: active organization admin could not update a custom role'; END IF;
+
+  UPDATE public.employees SET phone = '08044444444' WHERE id = 'e3333333-3333-3333-3333-333333333333';
+  IF NOT FOUND THEN RAISE EXCEPTION 'FAIL: active organization admin could not update another employee'; END IF;
+
+  INSERT INTO public.employees (
+    id, organization_id, employee_number, first_name, last_name, email
+  ) VALUES (
+    'e0d11111-1111-1111-1111-111111111111', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+    'DEL-1', 'Del', 'Me', 'del-1@alpha.com'
+  );
+  DELETE FROM public.employees WHERE id = 'e0d11111-1111-1111-1111-111111111111';
+  IF NOT FOUND THEN RAISE EXCEPTION 'FAIL: active organization admin could not delete an employee'; END IF;
+
+  INSERT INTO public.profile_roles (profile_id, role_id)
+  VALUES ('55555555-5555-5555-5555-555555555555', '9a000000-0000-0000-0000-00000000000a');
+
+  INSERT INTO public.organizations (id, name, slug)
+  VALUES ('d0d0d0d0-d0d0-d0d0-d0d0-d0d0d0d0d0d0', 'Probe Org', 'probe-org-status');
+
+  SELECT count(*) INTO n FROM public.organizations WHERE id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: active organization admin cannot read their organization'; END IF;
+  SELECT count(*) INTO n FROM public.profiles WHERE id = '11111111-1111-1111-1111-111111111111';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: active organization admin cannot read their profile'; END IF;
+  SELECT count(*) INTO n FROM public.departments WHERE id = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: active organization admin cannot read the department they created'; END IF;
+  SELECT count(*) INTO n FROM public.employees WHERE id = 'eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: active organization admin cannot read their employee row'; END IF;
+  SELECT count(*) INTO n FROM public.roles WHERE is_system_role OR organization_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  IF n < 1 THEN RAISE EXCEPTION 'FAIL: active organization admin cannot read roles'; END IF;
+  SELECT count(*) INTO n FROM public.permissions;
+  IF n < 1 THEN RAISE EXCEPTION 'FAIL: active organization admin cannot read permissions'; END IF;
+  SELECT count(*) INTO n FROM public.role_permissions;
+  IF n < 1 THEN RAISE EXCEPTION 'FAIL: active organization admin cannot read role permissions'; END IF;
+  SELECT count(*) INTO n FROM public.profile_roles
+  WHERE profile_id = '55555555-5555-5555-5555-555555555555'
+    AND role_id = '9a000000-0000-0000-0000-00000000000a';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: active organization admin cannot read the role assignment they created'; END IF;
+
+  -- permissions and role_permissions have no authenticated write policy. The
+  -- restrictive policies must not open one.
+  BEGIN
+    INSERT INTO public.permissions (key, description) VALUES ('section11.probe', 'must not insert');
+    RAISE EXCEPTION 'FAIL: active organization admin inserted a permission';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN
+    INSERT INTO public.role_permissions (role_id, permission_id)
+    VALUES ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001');
+    RAISE EXCEPTION 'FAIL: active organization admin inserted a role permission';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+
+  DELETE FROM public.organizations WHERE id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: authenticated organization delete is now permitted (rows=%)', n; END IF;
+  DELETE FROM public.profiles WHERE id = '22222222-2222-2222-2222-222222222222';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: authenticated profile delete is now permitted (rows=%)', n; END IF;
+END $$;
+
+-- 11.2 An active employee keeps self-service and catalog reads, and still cannot delete.
+SELECT pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+DO $$
+DECLARE n int;
+BEGIN
+  SELECT count(*) INTO n FROM public.organizations WHERE id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: active employee cannot read their organization'; END IF;
+  SELECT count(*) INTO n FROM public.profiles WHERE id = '44444444-4444-4444-4444-444444444444';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: active employee cannot read their profile'; END IF;
+  SELECT count(*) INTO n FROM public.departments WHERE id = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: active employee cannot read an organization department'; END IF;
+  SELECT count(*) INTO n FROM public.employees WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: active employee cannot read their own row'; END IF;
+  SELECT count(*) INTO n FROM public.roles WHERE is_system_role;
+  IF n < 1 THEN RAISE EXCEPTION 'FAIL: active employee cannot read system roles'; END IF;
+  SELECT count(*) INTO n FROM public.permissions;
+  IF n < 1 THEN RAISE EXCEPTION 'FAIL: active employee cannot read permissions'; END IF;
+  SELECT count(*) INTO n FROM public.role_permissions;
+  IF n < 1 THEN RAISE EXCEPTION 'FAIL: active employee cannot read role permissions'; END IF;
+  SELECT count(*) INTO n FROM public.profile_roles
+  WHERE profile_id = '44444444-4444-4444-4444-444444444444';
+  IF n < 1 THEN RAISE EXCEPTION 'FAIL: active employee cannot read their role assignment'; END IF;
+
+  UPDATE public.employees SET phone = '08055555555' WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  IF NOT FOUND THEN RAISE EXCEPTION 'FAIL: active employee self-service phone update was blocked'; END IF;
+
+  DELETE FROM public.employees WHERE id = 'e3333333-3333-3333-3333-333333333333';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: active employee deleted another employee (rows=%)', n; END IF;
+END $$;
+
+-- 11.3 An organization admin can suspend their own employee row. PostgreSQL
+-- applies the restrictive WITH CHECK during that UPDATE while
+-- auth_employee_access_blocked() still sees the pre-update status, so the write
+-- commits. The next statement in the same session is blocked and cannot undo it.
+SELECT pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+DO $$
+DECLARE n int;
+BEGIN
+  UPDATE public.employees
+  SET employment_status = 'suspended'
+  WHERE id = 'eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+    AND user_id = auth.uid();
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'FAIL: organization admin self-suspend updated % rows; expected the pre-update status to allow exactly one row', n;
+  END IF;
+  IF NOT public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: organization admin is not blocked on the next statement after self-suspend';
+  END IF;
+  IF auth.uid() IS DISTINCT FROM '11111111-1111-1111-1111-111111111111' THEN
+    RAISE EXCEPTION 'FAIL: self-suspend dropped the caller JWT identity';
+  END IF;
+  SELECT count(*) INTO n FROM public.employees WHERE id = 'eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: self-suspended organization admin can still read their employee row'; END IF;
+  UPDATE public.employees
+  SET employment_status = 'active'
+  WHERE id = 'eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: self-suspended organization admin restored their own row (rows=%)', n; END IF;
+END $$;
+
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+DO $$
+DECLARE
+  status text;
+  number text;
+  assigned_role text;
+BEGIN
+  SELECT employment_status, employee_number INTO status, number
+  FROM public.employees WHERE id = 'eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  IF status <> 'suspended' THEN RAISE EXCEPTION 'FAIL: self-suspend did not persist employment_status (status=%)', status; END IF;
+  IF number <> 'ADM-1' THEN RAISE EXCEPTION 'FAIL: self-suspend changed employee_number to %', number; END IF;
+  SELECT role INTO assigned_role FROM public.profiles WHERE id = '11111111-1111-1111-1111-111111111111';
+  IF assigned_role <> 'organization_admin' THEN
+    RAISE EXCEPTION 'FAIL: self-suspend changed profiles.role to %', assigned_role;
+  END IF;
+END $$;
+
+-- 11.4 Suspended organization admin, still presenting the same JWT, is denied
+-- on all eight tables. Reads return no rows. Updates and deletes match nothing.
+-- Inserts raise insufficient_privilege. The token itself is still the admin's id.
+SET ROLE authenticated;
+SELECT pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+DO $$
+DECLARE n int;
+BEGIN
+  IF auth.uid() IS DISTINCT FROM '11111111-1111-1111-1111-111111111111' THEN
+    RAISE EXCEPTION 'FAIL: suspended administrator request lost its access-token identity';
+  END IF;
+  IF NOT public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: suspended organization admin JWT is not blocked at the database';
+  END IF;
+
+  SELECT count(*) INTO n FROM public.organizations;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin can read organizations (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.profiles;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin can read profiles (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.departments;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin can read departments (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.employees;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin can read employees (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.roles;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin can read roles (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.permissions;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin can read permissions (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.role_permissions;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin can read role permissions (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.profile_roles;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin can read profile roles (count=%)', n; END IF;
+
+  UPDATE public.organizations SET industry = 'hack' WHERE id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin updated an organization (rows=%)', n; END IF;
+  UPDATE public.profiles SET first_name = 'hack' WHERE id = '11111111-1111-1111-1111-111111111111';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin updated a profile (rows=%)', n; END IF;
+  UPDATE public.departments SET name = 'hack' WHERE id = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin updated a department (rows=%)', n; END IF;
+  UPDATE public.employees SET phone = '000' WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin updated an employee (rows=%)', n; END IF;
+  UPDATE public.roles SET description = 'hack' WHERE id = '9a000000-0000-0000-0000-0000000000e1';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin updated a role (rows=%)', n; END IF;
+  UPDATE public.permissions SET description = 'hack' WHERE key = 'employees.view';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin updated a permission (rows=%)', n; END IF;
+  UPDATE public.role_permissions SET role_id = role_id
+  WHERE role_id = '20000000-0000-0000-0000-000000000001';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin updated role permissions (rows=%)', n; END IF;
+  UPDATE public.profile_roles SET role_id = role_id
+  WHERE profile_id = '55555555-5555-5555-5555-555555555555';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin updated a profile role (rows=%)', n; END IF;
+
+  DELETE FROM public.organizations WHERE id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin deleted an organization (rows=%)', n; END IF;
+  DELETE FROM public.profiles WHERE id = '22222222-2222-2222-2222-222222222222';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin deleted a profile (rows=%)', n; END IF;
+  DELETE FROM public.departments WHERE id = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin deleted a department (rows=%)', n; END IF;
+  DELETE FROM public.employees WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin deleted an employee (rows=%)', n; END IF;
+  DELETE FROM public.roles WHERE id = '9a000000-0000-0000-0000-0000000000e1';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin deleted a role (rows=%)', n; END IF;
+  DELETE FROM public.permissions WHERE key = 'employees.view';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin deleted a permission (rows=%)', n; END IF;
+  DELETE FROM public.role_permissions WHERE role_id = '20000000-0000-0000-0000-000000000001';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin deleted role permissions (rows=%)', n; END IF;
+  DELETE FROM public.profile_roles
+  WHERE profile_id = '55555555-5555-5555-5555-555555555555'
+    AND role_id = '9a000000-0000-0000-0000-00000000000a';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin deleted a profile role (rows=%)', n; END IF;
+
+  BEGIN
+    INSERT INTO public.organizations (name, slug) VALUES ('Blocked Again', 'blocked-again-status');
+    RAISE EXCEPTION 'FAIL: suspended organization admin inserted an organization';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN
+    INSERT INTO public.profiles (id, email, role) VALUES ('11111111-1111-1111-1111-111111111111', 'admin-alpha@example.com', 'organization_admin');
+    RAISE EXCEPTION 'FAIL: suspended organization admin inserted a profile';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN
+    INSERT INTO public.departments (organization_id, name)
+    VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'Blocked Dept');
+    RAISE EXCEPTION 'FAIL: suspended organization admin inserted a department';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN
+    INSERT INTO public.employees (organization_id, employee_number, first_name, last_name, email)
+    VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'BLK-1', 'Block', 'Ed', 'blocked-insert@alpha.com');
+    RAISE EXCEPTION 'FAIL: suspended organization admin inserted an employee';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN
+    INSERT INTO public.roles (organization_id, name, is_system_role)
+    VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'blocked_probe', FALSE);
+    RAISE EXCEPTION 'FAIL: suspended organization admin inserted a role';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN
+    INSERT INTO public.permissions (key, description) VALUES ('blocked.probe', 'no');
+    RAISE EXCEPTION 'FAIL: suspended organization admin inserted a permission';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN
+    INSERT INTO public.role_permissions (role_id, permission_id)
+    VALUES ('20000000-0000-0000-0000-000000000004', '10000000-0000-0000-0000-000000000001');
+    RAISE EXCEPTION 'FAIL: suspended organization admin inserted a role permission';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN
+    INSERT INTO public.profile_roles (profile_id, role_id)
+    VALUES ('33333333-3333-3333-3333-333333333333', '9a000000-0000-0000-0000-00000000000a');
+    RAISE EXCEPTION 'FAIL: suspended organization admin inserted a profile role';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+DO $$
+DECLARE n int;
+BEGIN
+  SELECT count(*) INTO n FROM public.departments WHERE id = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: suspended session removed a department (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.roles WHERE id = '9a000000-0000-0000-0000-0000000000e1';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: suspended session removed a custom role (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.employees WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: suspended session removed an employee (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.profile_roles
+  WHERE profile_id = '55555555-5555-5555-5555-555555555555'
+    AND role_id = '9a000000-0000-0000-0000-00000000000a';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: suspended session removed a role assignment (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.profile_roles
+  WHERE profile_id = '44444444-4444-4444-4444-444444444444'
+    AND role_id = '9a000000-0000-0000-0000-00000000000a';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: suspended session removed the employee role assignment from section 9'; END IF;
+END $$;
+
+-- 11.5 The still-active HR admin reactivates the organization admin in place.
+SET ROLE authenticated;
+SELECT pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+DO $$
+DECLARE assigned_role text;
+BEGIN
+  IF public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: active HR admin became blocked while restoring someone else';
+  END IF;
+  UPDATE public.employees
+  SET employment_status = 'active'
+  WHERE id = 'eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  IF NOT FOUND THEN RAISE EXCEPTION 'FAIL: active HR admin could not reactivate the self-suspended organization admin'; END IF;
+  SELECT role INTO assigned_role FROM public.profiles WHERE id = '11111111-1111-1111-1111-111111111111';
+  IF assigned_role <> 'organization_admin' THEN
+    RAISE EXCEPTION 'FAIL: reactivation changed profiles.role to %', assigned_role;
+  END IF;
+END $$;
+
+SELECT pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+DO $$
+DECLARE
+  n int;
+  number text;
+BEGIN
+  IF public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: reactivated organization admin is still blocked';
+  END IF;
+  SELECT employee_number INTO number FROM public.employees WHERE id = 'eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  IF number <> 'ADM-1' THEN RAISE EXCEPTION 'FAIL: reactivation changed employee_number to %', number; END IF;
+
+  DELETE FROM public.departments WHERE id = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+  IF NOT FOUND THEN RAISE EXCEPTION 'FAIL: reactivated organization admin could not delete a department'; END IF;
+  DELETE FROM public.roles WHERE id = '9a000000-0000-0000-0000-0000000000e1';
+  IF NOT FOUND THEN RAISE EXCEPTION 'FAIL: reactivated organization admin could not delete a custom role'; END IF;
+  DELETE FROM public.profile_roles
+  WHERE profile_id = '55555555-5555-5555-5555-555555555555'
+    AND role_id = '9a000000-0000-0000-0000-00000000000a';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: reactivated organization admin could not delete a role assignment (rows=%)', n; END IF;
+END $$;
+
+-- Put the department back so the offboarded-employee read denial is measured
+-- against a row an active employee is allowed to see.
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+INSERT INTO public.departments (id, organization_id, name)
+VALUES ('dddddddd-dddd-dddd-dddd-dddddddddddd', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'Access Probe');
+
+-- 11.6 Offboarded employee, same JWT, all eight tables. An active organization
+-- admin then restores that same row.
+SET ROLE authenticated;
+SELECT pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+DO $$
+DECLARE n int;
+BEGIN
+  SELECT count(*) INTO n FROM public.departments WHERE id = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: employee lost department visibility before offboarding (count=%)', n; END IF;
+END $$;
+
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+UPDATE public.employees
+SET employment_status = 'offboarded'
+WHERE id = 'e2222222-2222-2222-2222-222222222222';
+
+SET ROLE authenticated;
+SELECT pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+DO $$
+DECLARE n int;
+BEGIN
+  IF auth.uid() IS DISTINCT FROM '44444444-4444-4444-4444-444444444444' THEN
+    RAISE EXCEPTION 'FAIL: offboarded employee request lost its access-token identity';
+  END IF;
+  IF NOT public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: offboarded employee JWT is not blocked at the database';
+  END IF;
+
+  SELECT count(*) INTO n FROM public.organizations;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: offboarded employee can read organizations (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.profiles;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: offboarded employee can read profiles (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.departments;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: offboarded employee can read departments (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.employees;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: offboarded employee can read employees (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.roles;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: offboarded employee can read roles (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.permissions;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: offboarded employee can read permissions (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.role_permissions;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: offboarded employee can read role permissions (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.profile_roles;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: offboarded employee can read profile roles (count=%)', n; END IF;
+
+  UPDATE public.employees SET phone = '08066666666' WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: offboarded employee updated their own phone (rows=%)', n; END IF;
+  DELETE FROM public.employees WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: offboarded employee deleted their own row (rows=%)', n; END IF;
+  DELETE FROM public.departments WHERE id = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: offboarded employee deleted a department (rows=%)', n; END IF;
+  DELETE FROM public.profile_roles WHERE profile_id = '44444444-4444-4444-4444-444444444444';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: offboarded employee deleted a role assignment (rows=%)', n; END IF;
+
+  BEGIN
+    INSERT INTO public.organizations (name, slug) VALUES ('Offboarded Org', 'offboarded-org-status');
+    RAISE EXCEPTION 'FAIL: offboarded employee inserted an organization';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN
+    INSERT INTO public.employees (organization_id, employee_number, first_name, last_name, email)
+    VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'OFF-1', 'Off', 'Board', 'offboard-insert@alpha.com');
+    RAISE EXCEPTION 'FAIL: offboarded employee inserted an employee';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+
+SELECT pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+DO $$
+DECLARE
+  number text;
+  assigned_role text;
+BEGIN
+  UPDATE public.employees
+  SET employment_status = 'active'
+  WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  IF NOT FOUND THEN RAISE EXCEPTION 'FAIL: active organization admin could not reactivate an offboarded employee'; END IF;
+  SELECT employee_number INTO number FROM public.employees WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  IF number <> 'EMP-1' THEN RAISE EXCEPTION 'FAIL: reactivating an offboarded employee changed employee_number to %', number; END IF;
+  SELECT role INTO assigned_role FROM public.profiles WHERE id = '44444444-4444-4444-4444-444444444444';
+  IF assigned_role <> 'employee' THEN
+    RAISE EXCEPTION 'FAIL: reactivating an offboarded employee changed profiles.role to %', assigned_role;
+  END IF;
+END $$;
+
+SELECT pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+DO $$
+DECLARE n int;
+BEGIN
+  IF public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: reactivated employee is still blocked';
+  END IF;
+  SELECT count(*) INTO n FROM public.employees WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: reactivated employee cannot read their own row (count=%)', n; END IF;
+  UPDATE public.employees SET phone = '08077777777' WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  IF NOT FOUND THEN RAISE EXCEPTION 'FAIL: reactivated employee cannot update their own phone'; END IF;
+END $$;
+
+-- 11.7 With every administrator suspended, an authenticated JWT cannot restore
+-- them. service_role, which bypasses RLS, can, once auth.uid() is cleared so
+-- the column-protection trigger treats the write as the service-role path.
+-- Role assignments and employee numbers stay on the rows.
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+UPDATE public.employees
+SET employment_status = 'suspended'
+WHERE id IN (
+  'eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+  'ebbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+);
+
+SET ROLE authenticated;
+SELECT pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+DO $$
+DECLARE n int;
+BEGIN
+  UPDATE public.employees SET employment_status = 'active' WHERE id = 'eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin restored themselves while no other admin was active (rows=%)', n; END IF;
+END $$;
+
+SELECT pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+DO $$
+DECLARE n int;
+BEGIN
+  UPDATE public.employees SET employment_status = 'active' WHERE id = 'ebbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended HR admin restored themselves (rows=%)', n; END IF;
+END $$;
+
+SELECT pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+DO $$
+DECLARE n int;
+BEGIN
+  IF public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: active employee was blocked because administrators were suspended';
+  END IF;
+  UPDATE public.employees SET employment_status = 'active' WHERE id = 'eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: an active employee restored a suspended administrator (rows=%)', n; END IF;
+END $$;
+
+RESET ROLE;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_roles WHERE rolname = 'service_role' AND rolbypassrls
+  ) THEN
+    RAISE EXCEPTION 'FAIL: section 11.7 requires a service_role with BYPASSRLS. On Supabase that role already exists; do not grant BYPASSRLS to authenticated.';
+  END IF;
+END $$;
+
+SELECT set_config('request.jwt.claim.sub', '', true);
+SET ROLE service_role;
+DO $$
+DECLARE n int;
+BEGIN
+  IF auth.uid() IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL: service-role recovery ran with a user JWT still set';
+  END IF;
+  UPDATE public.employees
+  SET employment_status = 'active'
+  WHERE id IN (
+    'eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+    'ebbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+  );
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 2 THEN RAISE EXCEPTION 'FAIL: service_role restored % administrator rows, expected 2', n; END IF;
+END $$;
+
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+DO $$
+DECLARE
+  number text;
+  assigned_role text;
+  n int;
+BEGIN
+  SELECT employee_number INTO number FROM public.employees WHERE id = 'eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  IF number <> 'ADM-1' THEN RAISE EXCEPTION 'FAIL: service-role recovery changed employee_number to %', number; END IF;
+  SELECT employee_number INTO number FROM public.employees WHERE id = 'ebbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+  IF number <> 'HR-1' THEN RAISE EXCEPTION 'FAIL: service-role recovery changed the HR employee_number to %', number; END IF;
+  SELECT role INTO assigned_role FROM public.profiles WHERE id = '11111111-1111-1111-1111-111111111111';
+  IF assigned_role <> 'organization_admin' THEN
+    RAISE EXCEPTION 'FAIL: service-role recovery changed profiles.role to %', assigned_role;
+  END IF;
+  SELECT count(*) INTO n FROM public.profile_roles
+  WHERE profile_id = '44444444-4444-4444-4444-444444444444'
+    AND role_id = '9a000000-0000-0000-0000-00000000000a';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: service-role recovery removed an existing role assignment'; END IF;
+END $$;
+
+SET ROLE authenticated;
+SELECT pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+DO $$
+DECLARE n int;
+BEGIN
+  IF public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: organization admin is still blocked after service-role recovery';
+  END IF;
+  SELECT count(*) INTO n FROM public.employees WHERE id = 'eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: recovered organization admin cannot read their employee row (count=%)', n; END IF;
 END $$;
 
 RESET ROLE;

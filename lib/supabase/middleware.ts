@@ -3,6 +3,12 @@ import { type NextRequest, NextResponse } from "next/server";
 import { Database } from "@/types/database.types";
 import { decideRequestGate, readEmploymentAccess } from "@/lib/auth/employment-access";
 
+type MutableCookie = {
+  name: string;
+  value: string;
+  options?: CookieOptions;
+};
+
 export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({
     request: {
@@ -18,42 +24,14 @@ export async function updateSession(request: NextRequest) {
     supabaseAnonKey,
     {
       cookies: {
-        get(name: string) {
-          return request.cookies.get(name)?.value;
+        getAll() {
+          return request.cookies.getAll();
         },
-        set(name: string, value: string, options: CookieOptions) {
-          request.cookies.set({
-            name,
-            value,
-            ...options,
-          });
-          response = NextResponse.next({
-            request: {
-              headers: request.headers,
-            },
-          });
-          response.cookies.set({
-            name,
-            value,
-            ...options,
-          });
-        },
-        remove(name: string, options: CookieOptions) {
-          request.cookies.set({
-            name,
-            value: "",
-            ...options,
-          });
-          response = NextResponse.next({
-            request: {
-              headers: request.headers,
-            },
-          });
-          response.cookies.set({
-            name,
-            value: "",
-            ...options,
-          });
+        setAll(cookiesToSet: MutableCookie[]) {
+          // One response receives every cookie. Rebuilding the response inside
+          // a per-cookie setter drops every Set-Cookie except the last one,
+          // which is how a multi-chunk sign-out was losing cookies on redirect.
+          response = applyMiddlewareCookies(request, cookiesToSet);
         },
       },
     }
@@ -100,19 +78,41 @@ export async function updateSession(request: NextRequest) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.searchParams.set("redirect", request.nextUrl.pathname);
-    return NextResponse.redirect(url);
+    return redirectWithSessionCookies(url, response);
   }
 
   if (decision.kind === "dashboard") {
     const url = request.nextUrl.clone();
     url.pathname = "/dashboard";
-    return NextResponse.redirect(url);
+    return redirectWithSessionCookies(url, response);
   }
 
   return response;
 }
 
-function redirectWithSessionCookies(url: URL, sessionResponse: NextResponse) {
+export function applyMiddlewareCookies(request: NextRequest, cookiesToSet: MutableCookie[]) {
+  cookiesToSet.forEach(({ name, value }) => {
+    request.cookies.set(name, value);
+  });
+  // Copy into a standard Headers object. NextResponse.next rejects the request
+  // unless headers is a Headers instance, and a per-cookie rebuild used to drop
+  // every Set-Cookie except the last.
+  const headers = new Headers();
+  request.headers.forEach((value, key) => {
+    headers.set(key, value);
+  });
+  const response = NextResponse.next({
+    request: {
+      headers,
+    },
+  });
+  cookiesToSet.forEach(({ name, value, options }) => {
+    response.cookies.set(name, value, options);
+  });
+  return response;
+}
+
+export function redirectWithSessionCookies(url: URL, sessionResponse: NextResponse) {
   const redirectResponse = NextResponse.redirect(url);
   sessionResponse.cookies.getAll().forEach((cookie) => {
     redirectResponse.cookies.set(cookie);

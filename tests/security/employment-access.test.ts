@@ -2,9 +2,10 @@
  * Employment-status access restriction.
  *
  * The pure helpers mirror public.auth_employee_access_blocked(). They do not
- * execute SQL. Live RLS proof is section 10 of
- * supabase/verification/phase2_stage1_verification.sql, which has to run
- * against PostgreSQL after 20260105000000_phase2_employee_status_access.sql.
+ * execute SQL. Database proof is sections 10 and 11 of
+ * supabase/verification/phase2_stage1_verification.sql, run against PostgreSQL
+ * after 20260105000000_phase2_employee_status_access.sql. Passing this file
+ * does not prove row-level security.
  *
  * The session tests call the real requireAuth, loginWithEmail, and
  * updateEmployeeAction with a stand-in Supabase client. The access decision
@@ -15,6 +16,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   EMPLOYMENT_ACCESS_CHECK_FAILED_MESSAGE,
   EMPLOYMENT_ACCESS_DENIED_MESSAGE,
+  decideHomeSession,
   decideRequestGate,
   employmentAccessAllowsUse,
   linkedEmploymentAccess,
@@ -33,6 +35,7 @@ const state = vi.hoisted(() => ({
   email: "emp-alpha@example.com",
   role: "employee" as "employee" | "hr_admin" | "organization_admin" | "manager",
   blocked: false,
+  profileHidden: false,
   checkError: null as { message: string } | null,
   signInError: null as { message: string } | null,
   signOut: vi.fn(async (_options?: { scope?: "global" | "local" | "others" }) => ({ error: null })),
@@ -82,6 +85,7 @@ vi.mock("@/lib/supabase/server", () => ({
         },
         maybeSingle: async () => {
           if (table === "profiles") {
+            if (state.profileHidden) return { data: null, error: null };
             return {
               data: {
                 id: state.userId,
@@ -137,6 +141,7 @@ beforeEach(() => {
   state.email = "emp-alpha@example.com";
   state.role = "employee";
   state.blocked = false;
+  state.profileHidden = false;
   state.checkError = null;
   state.signInError = null;
   state.signOut.mockClear();
@@ -238,6 +243,90 @@ describe("request gate", () => {
       })
     ).toEqual({ kind: "login" });
   });
+
+  it("sends a blocked session from the public home page to login", () => {
+    expect(
+      decideRequestGate({
+        hasUser: true,
+        pathname: "/",
+        blocked: true,
+        checkFailed: false,
+      })
+    ).toEqual({ kind: "login", reason: "employment-access" });
+  });
+
+  it("leaves an unauthenticated visitor on the public home page and on login", () => {
+    expect(
+      decideRequestGate({
+        hasUser: false,
+        pathname: "/",
+        blocked: false,
+        checkFailed: false,
+      })
+    ).toEqual({ kind: "next" });
+    expect(
+      decideRequestGate({
+        hasUser: false,
+        pathname: "/login",
+        blocked: false,
+        checkFailed: false,
+      })
+    ).toEqual({ kind: "next" });
+    expect(
+      decideRequestGate({
+        hasUser: false,
+        pathname: "/signup",
+        blocked: false,
+        checkFailed: false,
+      })
+    ).toEqual({ kind: "next" });
+  });
+});
+
+describe("home session", () => {
+  it("shows the public page to an anonymous visitor", () => {
+    expect(
+      decideHomeSession({
+        hasSession: false,
+        hasProfile: false,
+        blocked: false,
+        checkFailed: false,
+      })
+    ).toEqual({ kind: "marketing" });
+  });
+
+  it("sends an active member with a profile to the dashboard", () => {
+    expect(
+      decideHomeSession({
+        hasSession: true,
+        hasProfile: true,
+        blocked: false,
+        checkFailed: false,
+      })
+    ).toEqual({ kind: "dashboard" });
+  });
+
+  it("keeps an authenticated visitor with no profile and no block on the public page", () => {
+    expect(
+      decideHomeSession({
+        hasSession: true,
+        hasProfile: false,
+        blocked: false,
+        checkFailed: false,
+      })
+    ).toEqual({ kind: "marketing" });
+  });
+
+  it("sends a blocked session to login even when the profile row is hidden", () => {
+    expect(
+      decideHomeSession({
+        hasSession: true,
+        hasProfile: false,
+        blocked: true,
+        checkFailed: false,
+      })
+    ).toEqual({ kind: "login", reason: "employment-access" });
+  });
 });
 
 describe("requireAuth employment gate", () => {
@@ -295,6 +384,28 @@ describe("requireAuth employment gate", () => {
     state.signOut.mockClear();
     const session = await requireAuth();
     expect(session.id).toBe(state.userId);
+    expect(state.signOut).not.toHaveBeenCalled();
+  });
+
+  it("signs out a blocked user whose profile row is hidden by row-level security", async () => {
+    state.profileHidden = true;
+    state.blocked = true;
+    state.role = "organization_admin";
+    await expect(requireAuth()).rejects.toMatchObject({
+      digest: expect.stringContaining("/login?error=employment-access"),
+    });
+    expect(state.signOut).toHaveBeenCalledWith({ scope: "global" });
+  });
+
+  it("does not sign out an authenticated user who has no profile and is not blocked", async () => {
+    state.profileHidden = true;
+    state.blocked = false;
+    try {
+      await requireAuth();
+      throw new Error("expected redirect");
+    } catch (error) {
+      expect(redirectUrl(error)).toBe("/login");
+    }
     expect(state.signOut).not.toHaveBeenCalled();
   });
 

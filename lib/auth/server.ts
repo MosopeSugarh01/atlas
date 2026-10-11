@@ -76,12 +76,14 @@ export async function getCurrentUser(): Promise<CurrentUserSession | null> {
  */
 export async function requireAuth(): Promise<CurrentUserSession> {
   const session = await getCurrentUser();
-  if (!session || !session.profile) {
+  if (!session) {
     redirect("/login");
   }
 
-  // The role on the session is not consulted. A suspended organization admin
-  // is refused here, before requirePermission can honor that role.
+  // Check employment access before treating a missing profile as a plain
+  // login redirect. After the restrictive policies hide profiles, a suspended
+  // or offboarded user still has a Supabase Auth session and getCurrentUser
+  // returns profile: null. The role on the session is not consulted.
   // signOut({ scope: "global" }) revokes refresh tokens. The access JWT is
   // still valid until it expires, which is why the RLS policies also refuse
   // this user. Cookie removal works from a Server Action; a Server Component
@@ -93,6 +95,10 @@ export async function requireAuth(): Promise<CurrentUserSession> {
     await supabase.auth.signOut({ scope: "global" });
     const reason = access.checkFailed ? "employment-access-check" : "employment-access";
     redirect(`/login?error=${reason}`);
+  }
+
+  if (!session.profile) {
+    redirect("/login");
   }
 
   return session;

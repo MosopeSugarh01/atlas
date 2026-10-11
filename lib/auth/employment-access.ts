@@ -78,8 +78,9 @@ export type RequestGate =
 /**
  * Decides the navigation outcome for one request. A blocked or unverifiable
  * user is signed out by the caller; this function only chooses the response.
- * Protected paths go to login. Auth pages stay put so a blocked user is not
- * bounced back into the dashboard. Public pages stay put as well.
+ * Every path, including /, goes to login so the public home page cannot keep
+ * a blocked session. Callers that have no user leave public and auth pages
+ * alone and still send protected pages to login.
  */
 export function decideRequestGate(input: {
   hasUser: boolean;
@@ -88,13 +89,10 @@ export function decideRequestGate(input: {
   checkFailed: boolean;
 }): RequestGate {
   if (input.hasUser && (input.blocked || input.checkFailed)) {
-    if (isProtectedPath(input.pathname) || isAuthPath(input.pathname)) {
-      return {
-        kind: "login",
-        reason: input.checkFailed ? "employment-access-check" : "employment-access",
-      };
-    }
-    return { kind: "next" };
+    return {
+      kind: "login",
+      reason: input.checkFailed ? "employment-access-check" : "employment-access",
+    };
   }
 
   if (!input.hasUser && isProtectedPath(input.pathname)) {
@@ -106,6 +104,32 @@ export function decideRequestGate(input: {
   }
 
   return { kind: "next" };
+}
+
+export type HomeSessionDecision =
+  | { kind: "marketing" }
+  | { kind: "dashboard" }
+  | { kind: "login"; reason: "employment-access" | "employment-access-check" };
+
+/**
+ * Home page outcome after middleware. A blocked session goes to the same login
+ * notice as every other page. An authenticated visitor with no profile and no
+ * block still sees the public page, which is the incomplete-signup case.
+ */
+export function decideHomeSession(input: {
+  hasSession: boolean;
+  hasProfile: boolean;
+  blocked: boolean;
+  checkFailed: boolean;
+}): HomeSessionDecision {
+  if (input.hasSession && (input.blocked || input.checkFailed)) {
+    return {
+      kind: "login",
+      reason: input.checkFailed ? "employment-access-check" : "employment-access",
+    };
+  }
+  if (input.hasSession && input.hasProfile) return { kind: "dashboard" };
+  return { kind: "marketing" };
 }
 
 export function loginErrorMessage(reason: string | null | undefined): string | null {
