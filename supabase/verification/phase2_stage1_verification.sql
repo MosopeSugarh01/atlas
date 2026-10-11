@@ -9,6 +9,14 @@
 --   * an "authenticated" role with DML on public tables and EXECUTE on public/auth functions
 --
 -- The script inserts fixtures, asserts, and ROLLBACKs. A failed assertion raises.
+--
+-- NOTE on seeded roles. Sections 1-5 assume supabase/seed/seed.sql has been applied,
+-- i.e. that all four global system roles (organization_admin, hr_admin, manager,
+-- employee) exist in public.roles. A database holding only the organization_admin
+-- row resolves no permissions at all for hr_admin / manager / employee profiles, so
+-- those sections report failures that are seed drift rather than RLS defects.
+-- Section 9 is deliberately independent of that: it creates the global HR role it
+-- needs only when it is missing, so the RBAC regressions can be verified either way.
 
 BEGIN;
 
@@ -363,5 +371,239 @@ BEGIN
   INSERT INTO public.employees (organization_id, user_id, employee_number, first_name, last_name, email, job_title)
   VALUES (new_org, new_user, 'EMP-001', 'Boot', 'Strap', 'bootstrap@example.com', 'Administrator');
 END $$;
+
+-- 9. RBAC role-assignment hardening --------------------------------------------
+-- Covers 20260103000000_phase2_rbac_role_assignment.sql: auth_can_assign_role(),
+-- the organization-scoped auth_has_permission(), the split profile_roles policies,
+-- and the reserved system role names.
+--
+-- Runs as the table owner at this point (RESET ROLE above), so the fixtures below
+-- are created with RLS bypassed, exactly like the service-role client. Every row
+-- is discarded by the final ROLLBACK.
+
+-- 9.0 Preflight: the catalog rows this section depends on.
+DO $$
+DECLARE missing text;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.roles
+    WHERE name = 'organization_admin' AND organization_id IS NULL AND is_system_role
+  ) THEN
+    RAISE EXCEPTION 'FAIL: section 9 preflight - no global organization_admin system role; apply supabase/seed/seed.sql';
+  END IF;
+
+  SELECT string_agg(k, ', ') INTO missing
+  FROM unnest(ARRAY['users.manage', 'employees.view', 'organization.manage', 'documents.manage']) AS k
+  WHERE NOT EXISTS (SELECT 1 FROM public.permissions p WHERE p.key = k);
+
+  IF missing IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL: section 9 preflight - missing permission key(s): %', missing;
+  END IF;
+END $$;
+
+-- 9.1 Fixtures.
+-- The global HR system role is created only when the deployment is missing it, so
+-- this section behaves identically on a seeded and on a drifted database.
+INSERT INTO public.roles (id, organization_id, name, description, is_system_role)
+SELECT '9a000000-0000-0000-0000-000000000001', NULL, 'hr_admin', 'Verification fixture: global HR system role', TRUE
+WHERE NOT EXISTS (
+  SELECT 1 FROM public.roles
+  WHERE name = 'hr_admin' AND organization_id IS NULL AND is_system_role
+);
+
+INSERT INTO public.role_permissions (role_id, permission_id)
+SELECT r.id, p.id
+FROM public.roles r
+CROSS JOIN public.permissions p
+WHERE r.name = 'hr_admin' AND r.organization_id IS NULL AND r.is_system_role
+  AND p.key IN ('users.manage', 'employees.view')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.roles (id, organization_id, name, description, is_system_role) VALUES
+  ('9a000000-0000-0000-0000-00000000000a', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+   'alpha_reviewer', 'Verification fixture: custom role owned by Alpha Co', FALSE),
+  ('9a000000-0000-0000-0000-00000000000b', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+   'beta_reviewer', 'Verification fixture: custom role owned by Beta Co', FALSE),
+  -- Permitted by chk_roles_reserved_names (the constraint only covers
+  -- organization-scoped rows) and therefore the sharpest test of the
+  -- is_system_role requirement in the profiles.role fallback.
+  ('9a000000-0000-0000-0000-00000000000c', NULL,
+   'manager', 'Verification fixture: global NON-system role named manager', FALSE);
+
+INSERT INTO public.role_permissions (role_id, permission_id)
+SELECT '9a000000-0000-0000-0000-00000000000a', id FROM public.permissions WHERE key = 'documents.manage'
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.role_permissions (role_id, permission_id)
+SELECT '9a000000-0000-0000-0000-00000000000b', id FROM public.permissions WHERE key = 'organization.manage'
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.role_permissions (role_id, permission_id)
+SELECT '9a000000-0000-0000-0000-00000000000c', id FROM public.permissions WHERE key = 'organization.manage'
+ON CONFLICT DO NOTHING;
+
+-- Positive controls, so the negative assertions below cannot pass vacuously.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.role_permissions rp
+    JOIN public.permissions p ON p.id = rp.permission_id
+    WHERE rp.role_id = '9a000000-0000-0000-0000-00000000000b' AND p.key = 'organization.manage'
+  ) THEN
+    RAISE EXCEPTION 'FAIL: beta_reviewer fixture is missing organization.manage';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.role_permissions rp
+    JOIN public.permissions p ON p.id = rp.permission_id
+    WHERE rp.role_id = '9a000000-0000-0000-0000-00000000000c' AND p.key = 'organization.manage'
+  ) THEN
+    RAISE EXCEPTION 'FAIL: global non-system manager fixture is missing organization.manage';
+  END IF;
+END $$;
+
+SET ROLE authenticated;
+
+-- 9.2 (F, precondition) The employee does not yet hold the custom role permission.
+SELECT pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+DO $$
+BEGIN
+  IF public.auth_has_permission('documents.manage') THEN
+    RAISE EXCEPTION 'FAIL: employee already has documents.manage before any assignment';
+  END IF;
+END $$;
+
+-- 9.3 (A, B, C, D, E) What a users.manage holder may and may not assign.
+SELECT pg_temp.as_user('22222222-2222-2222-2222-222222222222'); -- hr admin
+DO $$
+DECLARE admin_role uuid;
+BEGIN
+  -- A. HR admin does not hold organization.manage.
+  IF public.auth_has_permission('organization.manage') THEN
+    RAISE EXCEPTION 'FAIL: HR admin holds organization.manage';
+  END IF;
+
+  -- B. HR admin does hold users.manage, so every negative result below is a
+  -- decision made by auth_can_assign_role() and not a missing precondition.
+  IF NOT public.auth_has_permission('users.manage') THEN
+    RAISE EXCEPTION 'FAIL: HR admin does not hold users.manage';
+  END IF;
+
+  SELECT id INTO admin_role FROM public.roles
+  WHERE name = 'organization_admin' AND organization_id IS NULL AND is_system_role;
+  IF admin_role IS NULL THEN
+    RAISE EXCEPTION 'FAIL: global organization_admin role is not visible to HR admin';
+  END IF;
+
+  -- C. The global organization_admin role is bootstrap-only.
+  BEGIN
+    INSERT INTO public.profile_roles (profile_id, role_id)
+    VALUES ('44444444-4444-4444-4444-444444444444', admin_role);
+    RAISE EXCEPTION 'FAIL: HR admin granted another user the global organization_admin role';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+
+  BEGIN
+    INSERT INTO public.profile_roles (profile_id, role_id)
+    VALUES ('22222222-2222-2222-2222-222222222222', admin_role);
+    RAISE EXCEPTION 'FAIL: HR admin self-granted the global organization_admin role';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+
+  -- D. A role owned by another organization is not assignable, even though its id
+  -- is known here (the roles SELECT policy hides it, but ids are guessable).
+  BEGIN
+    INSERT INTO public.profile_roles (profile_id, role_id)
+    VALUES ('44444444-4444-4444-4444-444444444444', '9a000000-0000-0000-0000-00000000000b');
+    RAISE EXCEPTION 'FAIL: HR admin assigned a role owned by another organization';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+
+  -- E. An own-organization custom role is assignable.
+  INSERT INTO public.profile_roles (profile_id, role_id)
+  VALUES ('44444444-4444-4444-4444-444444444444', '9a000000-0000-0000-0000-00000000000a');
+END $$;
+
+-- 9.4 (F) The assignment that was allowed does grant its permission.
+SELECT pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+DO $$
+BEGIN
+  IF NOT public.auth_has_permission('documents.manage') THEN
+    RAISE EXCEPTION 'FAIL: same-organization role assignment did not grant documents.manage';
+  END IF;
+END $$;
+
+-- 9.5 (H, part 2) A global role that is not a system role cannot satisfy the
+-- profiles.role fallback. This is the shadowing case that survives the reserved
+-- name constraint, since that constraint only applies to organization-scoped rows.
+SELECT pg_temp.as_user('33333333-3333-3333-3333-333333333333'); -- profiles.role = 'manager'
+DO $$
+BEGIN
+  IF public.auth_has_permission('organization.manage') THEN
+    RAISE EXCEPTION 'FAIL: a global non-system role named manager satisfied the profiles.role fallback';
+  END IF;
+END $$;
+
+RESET ROLE;
+
+-- 9.6 (H, part 1) An organization-scoped role may not reuse a system role name,
+-- so the original shadowing attempt is now unrepresentable rather than merely
+-- ineffective. Checked as the owner: a CHECK constraint is not a privilege.
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.roles (id, organization_id, name, description, is_system_role)
+    VALUES ('9a000000-0000-0000-0000-00000000000d', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+            'hr_admin', 'Verification fixture: shadowing attempt', FALSE);
+    RAISE EXCEPTION 'FAIL: an organization-scoped role named hr_admin was accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+END $$;
+
+-- 9.7 (G) Even when a cross-organization assignment row exists - inserted here
+-- with RLS bypassed, as a legacy row or a compromised service-role path would
+-- leave it - auth_has_permission() must ignore it. This is the second, independent
+-- half of the defence: the policy blocks the write, the function distrusts the row.
+INSERT INTO public.profile_roles (profile_id, role_id)
+VALUES ('22222222-2222-2222-2222-222222222222', '9a000000-0000-0000-0000-00000000000b');
+
+-- 9.8 (I) The service-role bootstrap path can still create the organization_admin
+-- assignment for the profile created in section 8. It bypasses RLS, so the
+-- restriction in 9.3 (C) does not apply to it; that asymmetry is intended.
+DO $$
+DECLARE admin_role uuid;
+BEGIN
+  SELECT id INTO admin_role FROM public.roles
+  WHERE name = 'organization_admin' AND organization_id IS NULL AND is_system_role;
+
+  INSERT INTO public.profile_roles (profile_id, role_id)
+  VALUES ('77777777-7777-7777-7777-777777777777', admin_role);
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.profile_roles
+    WHERE profile_id = '77777777-7777-7777-7777-777777777777' AND role_id = admin_role
+  ) THEN
+    RAISE EXCEPTION 'FAIL: bootstrap organization_admin assignment was not created';
+  END IF;
+END $$;
+
+SET ROLE authenticated;
+
+SELECT pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+DO $$
+DECLARE n int;
+BEGIN
+  -- G. The cross-organization row from 9.7 grants nothing.
+  IF public.auth_has_permission('organization.manage') THEN
+    RAISE EXCEPTION 'FAIL: a cross-organization profile_roles row granted organization.manage';
+  END IF;
+
+  -- Removal is intentionally not gated on auth_can_assign_role(), so a bad or
+  -- legacy assignment stays removable by the organization's user managers.
+  DELETE FROM public.profile_roles
+  WHERE profile_id = '22222222-2222-2222-2222-222222222222'
+    AND role_id = '9a000000-0000-0000-0000-00000000000b';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'FAIL: a cross-organization role assignment could not be removed (rows=%)', n;
+  END IF;
+END $$;
+
+RESET ROLE;
 
 ROLLBACK;
