@@ -606,4 +606,316 @@ END $$;
 
 RESET ROLE;
 
+-- 10. Suspended and offboarded employees cannot use the database ----------------
+-- Covers 20260105000000_phase2_employee_status_access.sql.
+-- auth_employee_access_blocked() plus the restrictive policies must refuse every
+-- authenticated command, including for hr_admin and organization_admin. The
+-- employee row, profile role, and manager link are still there afterwards, and
+-- an active administrator can set the status back.
+--
+-- Runs as the table owner at this point. JWT claims left by section 9 are
+-- cleared before owner writes so the column-protection triggers, which key off
+-- auth.uid() rather than the current role, stay out of the way.
+
+SELECT set_config('request.jwt.claim.sub', '', true);
+
+INSERT INTO public.employees (
+  id, organization_id, user_id, employee_number, first_name, last_name, email, employment_status
+) VALUES
+  ('eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+   '11111111-1111-1111-1111-111111111111', 'ADM-1', 'Ada', 'Admin', 'admin-alpha@example.com', 'active'),
+  ('ebbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+   '22222222-2222-2222-2222-222222222222', 'HR-1', 'Helen', 'Hr', 'hr-alpha@example.com', 'active');
+
+INSERT INTO auth.users (id, email) VALUES
+  ('88888888-8888-8888-8888-888888888888', 'unlinked-alpha@example.com');
+
+INSERT INTO public.profiles (id, organization_id, email, role, status) VALUES
+  ('88888888-8888-8888-8888-888888888888', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+   'unlinked-alpha@example.com', 'organization_admin', 'active');
+
+-- A suspended row in another organization must not affect the caller's own org.
+INSERT INTO public.employees (
+  id, organization_id, user_id, employee_number, first_name, last_name, email, employment_status
+) VALUES
+  ('eccccccc-cccc-cccc-cccc-cccccccccccc', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+   '44444444-4444-4444-4444-444444444444', 'XORG-1', 'Eve', 'Otherorg', 'eve-beta@example.com', 'suspended');
+
+-- The restore steps below need employees.update. A drifted catalog's freshly
+-- created hr_admin fixture (section 9) only has users.manage and employees.view.
+INSERT INTO public.role_permissions (role_id, permission_id)
+SELECT r.id, p.id
+FROM public.roles r
+JOIN public.permissions p ON p.key = 'employees.update'
+WHERE r.organization_id IS NULL
+  AND r.is_system_role
+  AND r.name IN ('organization_admin', 'hr_admin')
+ON CONFLICT DO NOTHING;
+
+SET ROLE authenticated;
+
+-- 10.1 Active employees, including elevated roles, can read. Invited is not a block.
+SELECT pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+DO $$
+DECLARE n int;
+BEGIN
+  IF public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: active organization admin is blocked';
+  END IF;
+  SELECT count(*) INTO n FROM public.employees WHERE id = 'eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: active organization admin cannot see own employee row (count=%)', n; END IF;
+END $$;
+
+SELECT pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+DO $$
+DECLARE n int;
+BEGIN
+  IF public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: active HR admin is blocked';
+  END IF;
+  SELECT count(*) INTO n FROM public.employees WHERE organization_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  IF n < 1 THEN RAISE EXCEPTION 'FAIL: active HR admin cannot see organization employees'; END IF;
+END $$;
+
+SELECT pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+DO $$
+DECLARE n int;
+BEGIN
+  IF public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: active employee is blocked by a suspended row in another organization';
+  END IF;
+  SELECT count(*) INTO n FROM public.employees WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: active employee cannot see own row (count=%)', n; END IF;
+END $$;
+
+-- 10.2 No linked employee row is not a block, even for an organization admin.
+SELECT pg_temp.as_user('88888888-8888-8888-8888-888888888888');
+DO $$
+DECLARE n int;
+BEGIN
+  IF public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: user with no employee row is blocked';
+  END IF;
+  SELECT count(*) INTO n FROM public.profiles WHERE id = '88888888-8888-8888-8888-888888888888';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: unlinked user cannot read own profile (count=%)', n; END IF;
+END $$;
+
+-- 10.3 invited and onboarding keep access.
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+UPDATE public.employees SET employment_status = 'invited' WHERE id = 'e2222222-2222-2222-2222-222222222222';
+SET ROLE authenticated;
+SELECT pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+DO $$
+DECLARE n int;
+BEGIN
+  IF public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: invited employee is blocked';
+  END IF;
+  SELECT count(*) INTO n FROM public.employees WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: invited employee cannot see own row (count=%)', n; END IF;
+END $$;
+
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+UPDATE public.employees SET employment_status = 'onboarding' WHERE id = 'e2222222-2222-2222-2222-222222222222';
+SET ROLE authenticated;
+SELECT pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+DO $$
+DECLARE n int;
+BEGIN
+  IF public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: onboarding employee is blocked';
+  END IF;
+  SELECT count(*) INTO n FROM public.employees WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: onboarding employee cannot see own row (count=%)', n; END IF;
+END $$;
+
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+UPDATE public.employees SET employment_status = 'active' WHERE id = 'e2222222-2222-2222-2222-222222222222';
+
+-- 10.4 A suspended organization admin loses every table, then an active HR
+-- admin restores the row in place.
+SELECT set_config('request.jwt.claim.sub', '', true);
+UPDATE public.employees SET employment_status = 'suspended' WHERE id = 'eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+
+SET ROLE authenticated;
+SELECT pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+DO $$
+DECLARE n int;
+BEGIN
+  IF NOT public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: suspended organization admin is not blocked';
+  END IF;
+  SELECT count(*) INTO n FROM public.employees;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin can read employees (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.profiles;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin can read profiles (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.permissions;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin can read permissions (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.profile_roles;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin can read profile roles (count=%)', n; END IF;
+
+  UPDATE public.employees SET phone = '0000000000' WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended organization admin updated an employee (rows=%)', n; END IF;
+
+  BEGIN
+    INSERT INTO public.organizations (name, slug) VALUES ('Blocked Org', 'blocked-org-status');
+    RAISE EXCEPTION 'FAIL: suspended organization admin created an organization';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+-- The active HR admin still can, and the restore does not delete the row.
+SELECT pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+DO $$
+BEGIN
+  UPDATE public.employees
+  SET employment_status = 'active'
+  WHERE id = 'eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  IF NOT FOUND THEN RAISE EXCEPTION 'FAIL: active HR admin could not restore a suspended employee'; END IF;
+END $$;
+
+SELECT pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+DO $$
+DECLARE
+  n int;
+  number text;
+  mgr uuid;
+  assigned_role text;
+BEGIN
+  IF public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: restored organization admin is still blocked';
+  END IF;
+  SELECT count(*) INTO n FROM public.employees WHERE id = 'eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: restored organization admin cannot see own row (count=%)', n; END IF;
+  SELECT employee_number, manager_id INTO number, mgr
+  FROM public.employees WHERE id = 'eaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  IF number <> 'ADM-1' THEN RAISE EXCEPTION 'FAIL: restoring access changed employee_number'; END IF;
+  IF mgr IS NOT NULL THEN RAISE EXCEPTION 'FAIL: restoring access changed manager_id'; END IF;
+  SELECT role INTO assigned_role FROM public.profiles WHERE id = '11111111-1111-1111-1111-111111111111';
+  IF assigned_role <> 'organization_admin' THEN
+    RAISE EXCEPTION 'FAIL: restoring access changed profiles.role to %', assigned_role;
+  END IF;
+END $$;
+
+-- 10.5 An offboarded HR admin cannot use that role. The active organization
+-- admin restores the same row.
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+UPDATE public.employees SET employment_status = 'offboarded' WHERE id = 'ebbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+
+SET ROLE authenticated;
+SELECT pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+DO $$
+DECLARE n int;
+BEGIN
+  IF NOT public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: offboarded HR admin is not blocked';
+  END IF;
+  SELECT count(*) INTO n FROM public.employees;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: offboarded HR admin can read employees (count=%)', n; END IF;
+  UPDATE public.employees SET employment_status = 'active' WHERE id = 'ebbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: offboarded HR admin restored their own status (rows=%)', n; END IF;
+END $$;
+
+SELECT pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+DO $$
+DECLARE assigned_role text;
+BEGIN
+  UPDATE public.employees
+  SET employment_status = 'active'
+  WHERE id = 'ebbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+  IF NOT FOUND THEN RAISE EXCEPTION 'FAIL: active organization admin could not restore an offboarded HR admin'; END IF;
+  SELECT role INTO assigned_role FROM public.profiles WHERE id = '22222222-2222-2222-2222-222222222222';
+  IF assigned_role <> 'hr_admin' THEN
+    RAISE EXCEPTION 'FAIL: restoring an offboarded HR admin changed profiles.role to %', assigned_role;
+  END IF;
+END $$;
+
+SELECT pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+DO $$
+DECLARE n int;
+BEGIN
+  IF public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: restored HR admin is still blocked';
+  END IF;
+  SELECT count(*) INTO n FROM public.employees WHERE id = 'ebbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: restored HR admin employee row is missing (count=%)', n; END IF;
+  SELECT count(*) INTO n FROM public.employees WHERE employee_number = 'HR-1';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: restored HR admin employee_number changed (count=%)', n; END IF;
+END $$;
+
+-- 10.6 A suspended employee cannot keep using an existing session's JWT.
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+UPDATE public.employees SET employment_status = 'suspended' WHERE id = 'e2222222-2222-2222-2222-222222222222';
+
+SET ROLE authenticated;
+SELECT pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+DO $$
+DECLARE n int;
+BEGIN
+  IF NOT public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: suspended employee is not blocked';
+  END IF;
+  SELECT count(*) INTO n FROM public.employees WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended employee can still read own row (count=%)', n; END IF;
+  UPDATE public.employees SET phone = '08000000000' WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: suspended employee updated own row (rows=%)', n; END IF;
+END $$;
+
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+UPDATE public.employees SET employment_status = 'offboarded' WHERE id = 'e2222222-2222-2222-2222-222222222222';
+
+SET ROLE authenticated;
+SELECT pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+DO $$
+DECLARE n int;
+BEGIN
+  IF NOT public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: offboarded employee is not blocked';
+  END IF;
+  SELECT count(*) INTO n FROM public.employees WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL: offboarded employee can still read own row (count=%)', n; END IF;
+END $$;
+
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+
+DO $$
+DECLARE
+  number text;
+  mgr uuid;
+  assigned_role text;
+BEGIN
+  SELECT employee_number, manager_id INTO number, mgr
+  FROM public.employees WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  IF number <> 'EMP-1' THEN RAISE EXCEPTION 'FAIL: status changes rewrote employee_number to %', number; END IF;
+  IF mgr IS NOT NULL THEN RAISE EXCEPTION 'FAIL: status changes rewrote manager_id'; END IF;
+  SELECT role INTO assigned_role FROM public.profiles WHERE id = '44444444-4444-4444-4444-444444444444';
+  IF assigned_role <> 'employee' THEN RAISE EXCEPTION 'FAIL: status changes rewrote profiles.role to %', assigned_role; END IF;
+
+  UPDATE public.employees SET employment_status = 'active' WHERE id = 'e2222222-2222-2222-2222-222222222222';
+END $$;
+
+SET ROLE authenticated;
+SELECT pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+DO $$
+DECLARE n int;
+BEGIN
+  IF public.auth_employee_access_blocked() THEN
+    RAISE EXCEPTION 'FAIL: employee set back to active is still blocked';
+  END IF;
+  SELECT count(*) INTO n FROM public.employees WHERE id = 'e2222222-2222-2222-2222-222222222222';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL: reactivated employee cannot see own row (count=%)', n; END IF;
+END $$;
+
+RESET ROLE;
+
 ROLLBACK;

@@ -11,6 +11,11 @@ import {
 } from "@/lib/validation/auth.schema";
 import { slugify } from "@/lib/utils/format";
 import { sanitizeErrorMessage } from "@/lib/utils/error";
+import {
+  EMPLOYMENT_ACCESS_CHECK_FAILED_MESSAGE,
+  EMPLOYMENT_ACCESS_DENIED_MESSAGE,
+  readEmploymentAccess,
+} from "@/lib/auth/employment-access";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -184,6 +189,17 @@ export async function loginWithEmail(rawData: unknown): Promise<ActionResult> {
       return {
         success: false,
         message: sanitizeErrorMessage(error),
+      };
+    }
+
+    const access = await readEmploymentAccess(supabase);
+    if (access.blocked || access.checkFailed) {
+      await supabase.auth.signOut({ scope: "global" });
+      return {
+        success: false,
+        message: access.blocked
+          ? EMPLOYMENT_ACCESS_DENIED_MESSAGE
+          : EMPLOYMENT_ACCESS_CHECK_FAILED_MESSAGE,
       };
     }
 

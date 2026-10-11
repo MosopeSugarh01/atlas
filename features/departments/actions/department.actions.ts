@@ -11,7 +11,7 @@ import {
   updateDepartmentSchema,
   archiveDepartmentSchema,
 } from "../validations/department.schema";
-import { sanitizeErrorMessage } from "@/lib/utils/error";
+import { rethrowIfRedirect, sanitizeErrorMessage } from "@/lib/utils/error";
 
 export async function createDepartmentAction(
   rawData: unknown
@@ -99,6 +99,7 @@ export async function createDepartmentAction(
       data: newDept as Department,
     };
   } catch (error) {
+    rethrowIfRedirect(error);
     console.error("[createDepartmentAction fatal]:", error);
     return {
       success: false,
@@ -193,6 +194,7 @@ export async function updateDepartmentAction(
       data: updatedDept as Department,
     };
   } catch (error) {
+    rethrowIfRedirect(error);
     console.error("[updateDepartmentAction fatal]:", error);
     return {
       success: false,
@@ -249,6 +251,7 @@ export async function archiveDepartmentAction(
       data: archivedDept as Department,
     };
   } catch (error) {
+    rethrowIfRedirect(error);
     console.error("[archiveDepartmentAction fatal]:", error);
     return {
       success: false,
