@@ -22,13 +22,13 @@ INSERT INTO public.permissions (id, key, description) VALUES
     ('10000000-0000-0000-0000-000000000032', 'requests.manage', 'Manage, assign, and resolve HR service queue'),
     
     ('10000000-0000-0000-0000-000000000040', 'documents.view', 'View and download authorized company documents'),
-    ('10000000-0000-0000-0000-000000000041', 'documents.create', 'Upload company policies and knowledge items'),
+    ('10000000-0000-0000-0000-000000000062', 'documents.create', 'Upload company policies and knowledge items'),
     ('10000000-0000-0000-0000-000000000042', 'documents.manage', 'Manage document versions and repository settings'),
     
     ('10000000-0000-0000-0000-000000000050', 'announcements.view', 'View published organization announcements'),
-    ('10000000-0000-0000-0000-000000000051', 'announcements.create', 'Draft, schedule, and publish announcements'),
+    ('10000000-0000-0000-0000-000000000063', 'announcements.create', 'Draft, schedule, and publish announcements'),
     
-    ('10000000-0000-0000-0000-000000000060', 'analytics.view', 'View operational HR metrics and dashboards'),
+    ('10000000-0000-0000-0000-000000000064', 'analytics.view', 'View operational HR metrics and dashboards'),
     ('10000000-0000-0000-0000-000000000070', 'organization.manage', 'Manage organization settings, departments, and structures'),
     ('10000000-0000-0000-0000-000000000080', 'users.manage', 'Manage users, assign roles, and permissions')
 ON CONFLICT (key) DO NOTHING;

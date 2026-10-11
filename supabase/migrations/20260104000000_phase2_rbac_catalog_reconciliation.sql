@@ -65,9 +65,9 @@
 -- canonical keys are already present and are not restated.
 
 INSERT INTO public.permissions (id, key, description) VALUES
-    ('10000000-0000-0000-0000-000000000041', 'documents.create', 'Upload company policies and knowledge items'),
-    ('10000000-0000-0000-0000-000000000051', 'announcements.create', 'Draft, schedule, and publish announcements'),
-    ('10000000-0000-0000-0000-000000000060', 'analytics.view', 'View operational HR metrics and dashboards')
+    ('10000000-0000-0000-0000-000000000062', 'documents.create', 'Upload company policies and knowledge items'),
+    ('10000000-0000-0000-0000-000000000063', 'announcements.create', 'Draft, schedule, and publish announcements'),
+    ('10000000-0000-0000-0000-000000000064', 'analytics.view', 'View operational HR metrics and dashboards')
 ON CONFLICT DO NOTHING;
 
 -- 2. Missing global system roles ------------------------------------------------
