@@ -332,6 +332,10 @@ export type Database = {
         };
         Returns: undefined;
       };
+      activate_invited_profile: {
+        Args: Record<PropertyKey, never>;
+        Returns: undefined;
+      };
     };
     Enums: {
       [_ in never]: never;
