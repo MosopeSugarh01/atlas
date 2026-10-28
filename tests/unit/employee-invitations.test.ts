@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { employeeInvitationSchema, invitationEligibility } from "@/features/employees/invitations/invitation-policy";
-import { planEmployeeInvitation } from "@/features/employees/invitations/invitation-provisioning";
+import { mayDeleteCreatedAuthUser, planEmployeeInvitation } from "@/features/employees/invitations/invitation-provisioning";
 
 describe("employee invitation policy", () => {
   const employee = { user_id: null, email: "person@example.com", employment_status: "active" };
@@ -99,6 +99,13 @@ describe("employee invitation provisioning plan", () => {
       profile: { id: authUser.id, organization_id: organizationId, status: "active" },
       linkedEmployeeId: employee.id,
     })).toEqual({ action: "refuse", reason: "already-active" });
+  });
+
+  it("deletes an Auth user only when this request created it and provisioning has not committed", () => {
+    expect(mayDeleteCreatedAuthUser({ createdInThisRequest: true, provisioningCommitted: false })).toBe(true);
+    expect(mayDeleteCreatedAuthUser({ createdInThisRequest: true, provisioningCommitted: true })).toBe(false);
+    expect(mayDeleteCreatedAuthUser({ createdInThisRequest: false, provisioningCommitted: false })).toBe(false);
+    expect(mayDeleteCreatedAuthUser({ createdInThisRequest: false, provisioningCommitted: true })).toBe(false);
   });
 
   it("refuses an employee that belongs to another organization", () => {

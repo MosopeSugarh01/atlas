@@ -55,6 +55,7 @@ type AdminOptions = {
   deleteResult?: { data: { user: null }; error: { message: string } | null };
   createThrows?: boolean;
   provisionThrows?: boolean;
+  inviteThrows?: boolean;
 };
 
 function employeeRow(overrides: Record<string, unknown> = {}) {
@@ -139,6 +140,7 @@ function adminClient(options: AdminOptions = {}) {
         inviteUserByEmail: vi.fn(async (email: string, opts: { redirectTo?: string }) => {
           calls.push("inviteUserByEmail");
           inviteCalls.push({ email, redirectTo: opts.redirectTo });
+          if (options.inviteThrows) throw new Error("invite delivery failed");
           return options.inviteResult ?? { data: { user: { id: AUTH_ID } }, error: null };
         }),
         deleteUser: vi.fn(async (id: string, soft: boolean) => {
@@ -372,6 +374,34 @@ describe("inviteEmployeeAction", () => {
     expect(result.message).toContain("not sent");
     expect(admin.deleteCalls).toEqual([{ id: AUTH_ID, soft: false }]);
     expect(admin.auth.admin.inviteUserByEmail).not.toHaveBeenCalled();
+  });
+
+  it("does not delete the Auth user when delivery throws after provisioning commits", async () => {
+    const { admin } = install(employeeRow(), { inviteThrows: true });
+    const result = await inviteEmployeeAction({ employeeId: EMPLOYEE_ID });
+    expect(result).toEqual({
+      success: false,
+      message: "The account was provisioned, but the invitation email could not be sent. Retry the invitation to resend it without creating another account.",
+    });
+    expect(admin.calls).toContain("provision_employee_invitation");
+    expect(admin.calls).toContain("inviteUserByEmail");
+    expect(admin.auth.admin.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it("does not delete the Auth user when a step after successful delivery throws", async () => {
+    mocks.revalidatePath.mockImplementationOnce(() => {
+      throw new Error("cache refresh failed");
+    });
+    const { admin } = install(employeeRow());
+    const result = await inviteEmployeeAction({ employeeId: EMPLOYEE_ID });
+    expect(result).toEqual({ success: true, message: "Employee invitation sent." });
+    expect(admin.calls).toEqual([
+      "lookup_auth_user_by_email",
+      "createUser",
+      "provision_employee_invitation",
+      "inviteUserByEmail",
+    ]);
+    expect(admin.auth.admin.deleteUser).not.toHaveBeenCalled();
   });
 
   it("does not contact Auth for an ineligible employee", async () => {

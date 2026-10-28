@@ -100,3 +100,14 @@ export function invitationRefusalMessage(reason: InvitationRefusalReason): strin
 function isConfirmed(user: InvitationAuthUser): boolean {
   return Boolean(user.email_confirmed_at);
 }
+
+/**
+ * Compensation may remove an Auth user only when this request created it and
+ * the organization provisioning transaction has not committed.
+ */
+export function mayDeleteCreatedAuthUser(state: {
+  createdInThisRequest: boolean;
+  provisioningCommitted: boolean;
+}): boolean {
+  return state.createdInThisRequest && !state.provisioningCommitted;
+}

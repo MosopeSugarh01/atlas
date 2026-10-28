@@ -9,6 +9,7 @@ import type { ActionResult } from "@/types/auth.types";
 import { employeeInvitationSchema, invitationEligibility } from "../invitations/invitation-policy";
 import {
   invitationRefusalMessage,
+  mayDeleteCreatedAuthUser,
   planEmployeeInvitation,
   type InvitationAuthUser,
   type InvitationPlan,
@@ -46,7 +47,9 @@ const ACCOUNT_EXISTS =
  *   address that already exists. email_confirm stays false.
  * - deleteUser hard-deletes unless the second argument is true.
  * The invite email is sent only after provision_employee_invitation commits.
- * A failed provision deletes only an Auth user created by this request.
+ * Deletion is allowed only for an Auth user created by this request when that
+ * provisioning transaction has not committed. A later email or cache failure
+ * never deletes the provisioned account.
  */
 export async function inviteEmployeeAction(raw: unknown): Promise<ActionResult> {
   const parsed = employeeInvitationSchema.safeParse(raw);
@@ -86,6 +89,24 @@ export async function inviteEmployeeAction(raw: unknown): Promise<ActionResult> 
   const admin = createAdminClient();
   const redirectTo = `${appUrl.replace(/\/$/, "")}/auth/callback?next=%2Factivate-account`;
   let createdAuthUserId: string | null = null;
+  let provisioningCommitted = false;
+  let invitationDelivered = false;
+
+  async function removeUnprovisionedAuthUser(): Promise<ActionResult> {
+    if (!createdAuthUserId || !mayDeleteCreatedAuthUser({
+      createdInThisRequest: true,
+      provisioningCommitted,
+    })) {
+      return { success: false, message: provisioningCommitted ? EMAIL_FAILED : PROVISION_FAILED };
+    }
+    const authUserId = createdAuthUserId;
+    const { error: deleteError } = await admin.auth.admin.deleteUser(authUserId, false);
+    if (deleteError) {
+      console.error("[inviteEmployeeAction] reconciliation required", { authUserId });
+      return { success: false, message: RECONCILE_REQUIRED };
+    }
+    return { success: false, message: PROVISION_FAILED };
+  }
 
   try {
     const state = await readInvitationState(admin, email, employee.user_id);
@@ -146,9 +167,16 @@ export async function inviteEmployeeAction(raw: unknown): Promise<ActionResult> 
         authUserId,
         code: provisionError.code,
       });
-      if (!createdAuthUserId) return { success: false, message: PROVISION_FAILED };
-      return removeCreatedAuthUser(admin, createdAuthUserId);
+      if (!mayDeleteCreatedAuthUser({
+        createdInThisRequest: createdAuthUserId !== null,
+        provisioningCommitted,
+      })) {
+        return { success: false, message: PROVISION_FAILED };
+      }
+      return removeUnprovisionedAuthUser();
     }
+
+    provisioningCommitted = true;
 
     const delivered = await deliverInvitation(admin, email, redirectTo);
     if (!delivered) {
@@ -156,14 +184,26 @@ export async function inviteEmployeeAction(raw: unknown): Promise<ActionResult> 
       return { success: false, message: EMAIL_FAILED };
     }
 
+    invitationDelivered = true;
     revalidatePath("/dashboard/employees");
     return { success: true, message: "Employee invitation sent." };
   } catch {
     console.error("[inviteEmployeeAction] invitation failed", {
       employeeId: employee.id,
       createdAuthUser: Boolean(createdAuthUserId),
+      provisioningCommitted,
     });
-    if (createdAuthUserId) return removeCreatedAuthUser(admin, createdAuthUserId);
+    if (provisioningCommitted) {
+      return invitationDelivered
+        ? { success: true, message: "Employee invitation sent." }
+        : { success: false, message: EMAIL_FAILED };
+    }
+    if (mayDeleteCreatedAuthUser({
+      createdInThisRequest: createdAuthUserId !== null,
+      provisioningCommitted,
+    })) {
+      return removeUnprovisionedAuthUser();
+    }
     return { success: false, message: SEND_FAILED };
   }
 }
@@ -177,15 +217,6 @@ async function deliverInvitation(admin: AdminClient, email: string, redirectTo: 
     return false;
   }
   return true;
-}
-
-async function removeCreatedAuthUser(admin: AdminClient, authUserId: string): Promise<ActionResult> {
-  const { error } = await admin.auth.admin.deleteUser(authUserId, false);
-  if (error) {
-    console.error("[inviteEmployeeAction] reconciliation required", { authUserId });
-    return { success: false, message: RECONCILE_REQUIRED };
-  }
-  return { success: false, message: PROVISION_FAILED };
 }
 
 async function adoptExistingAccount(
