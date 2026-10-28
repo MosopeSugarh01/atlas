@@ -316,6 +316,22 @@ export type Database = {
         Args: Record<PropertyKey, never>;
         Returns: boolean;
       };
+      lookup_auth_user_by_email: {
+        Args: { p_email: string };
+        Returns: {
+          id: string;
+          email: string;
+          email_confirmed_at: string | null;
+        }[];
+      };
+      provision_employee_invitation: {
+        Args: {
+          p_organization_id: string;
+          p_employee_id: string;
+          p_auth_user_id: string;
+        };
+        Returns: undefined;
+      };
     };
     Enums: {
       [_ in never]: never;

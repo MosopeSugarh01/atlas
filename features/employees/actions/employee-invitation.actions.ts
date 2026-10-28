@@ -5,13 +5,48 @@ import { requirePermission } from "@/lib/auth/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { PERMISSIONS } from "@/types/permissions.types";
-import { employeeInvitationSchema, invitationEligibility } from "../invitations/invitation-policy";
 import type { ActionResult } from "@/types/auth.types";
+import { employeeInvitationSchema, invitationEligibility } from "../invitations/invitation-policy";
+import {
+  invitationRefusalMessage,
+  planEmployeeInvitation,
+  type InvitationAuthUser,
+  type InvitationPlan,
+  type InvitationProfileLink,
+} from "../invitations/invitation-provisioning";
+
+type AdminClient = ReturnType<typeof createAdminClient>;
+
+type InvitationEmployee = {
+  id: string;
+  organization_id: string;
+  user_id: string | null;
+  email: string | null;
+  employment_status: string;
+};
+
+const PROVISION_FAILED =
+  "Account setup could not be completed. The invitation was not sent.";
+const RECONCILE_REQUIRED =
+  "Account setup could not be completed. The invitation was not sent. Retry the invitation; an existing unlinked account will be reused instead of creating another one.";
+const EMAIL_FAILED =
+  "The account was provisioned, but the invitation email could not be sent. Retry the invitation to resend it without creating another account.";
+const SEND_FAILED = "Invitation could not be sent.";
+const ACCOUNT_EXISTS =
+  "Invitation could not be sent. The address may already have an account.";
 
 /**
- * Invite a pre-existing employee to their own organization.
- * Never accepts a browser-supplied organization, email, or role.
- * The service-role client must never be imported into client components.
+ * Invite a pre-existing employee into the caller's organization.
+ *
+ * Auth admin behavior this relies on (supabase-js 2.45 / GoTrue):
+ * - inviteUserByEmail posts to /invite. For a new address it creates the user
+ *   and sends the email in the same request, so it cannot be used before
+ *   provisioning. For an existing unconfirmed user it only sends the email.
+ * - createUser posts to /admin/users, does not send email, and rejects an
+ *   address that already exists. email_confirm stays false.
+ * - deleteUser hard-deletes unless the second argument is true.
+ * The invite email is sent only after provision_employee_invitation commits.
+ * A failed provision deletes only an Auth user created by this request.
  */
 export async function inviteEmployeeAction(raw: unknown): Promise<ActionResult> {
   const parsed = employeeInvitationSchema.safeParse(raw);
@@ -21,47 +56,206 @@ export async function inviteEmployeeAction(raw: unknown): Promise<ActionResult> 
   const orgId = session.organization?.id;
   if (!orgId) return { success: false, message: "No active organization." };
 
-  // Fail closed if configuration is incomplete. No mock admin credentials.
   const appUrl = process.env.NEXT_PUBLIC_APP_URL;
   if (!appUrl || !process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.NEXT_PUBLIC_SUPABASE_URL) {
     return { success: false, message: "Employee invitations are not configured." };
   }
 
   const supabase = createClient();
-  const { data: employee, error } = await supabase.from("employees")
+  const { data, error } = await supabase
+    .from("employees")
     .select("id,organization_id,user_id,email,employment_status")
     .eq("id", parsed.data.employeeId)
     .eq("organization_id", orgId)
     .maybeSingle();
+  const employee = data as InvitationEmployee | null;
 
-  if (error || !employee) return { success: false, message: "Employee not found in your organization." };
+  if (error || !employee || employee.organization_id !== orgId) {
+    return { success: false, message: "Employee not found in your organization." };
+  }
+
   const eligibility = invitationEligibility(employee);
-  if (!eligibility.allowed) return { success: false, message: "This employee is not eligible for an invitation." };
+  if (!eligibility.allowed && eligibility.reason !== "already-linked") {
+    return { success: false, message: "This employee is not eligible for an invitation." };
+  }
+  if (!employee.email || !employee.email.trim()) {
+    return { success: false, message: "This employee is not eligible for an invitation." };
+  }
+  const email = employee.email;
 
   const admin = createAdminClient();
-  // Supabase sends the invite email. This creates an Auth user before the
-  // provisioning RPC, so a failed RPC requires manual reconciliation.
-  const { data: invited, error: inviteError } = await admin.auth.admin.inviteUserByEmail(
-    employee.email,
-    { redirectTo: `${appUrl.replace(/\/$/, "")}/auth/callback?next=%2Factivate-account` }
-  );
-  if (inviteError || !invited.user) {
-    console.error("[inviteEmployeeAction] Supabase invitation failed", inviteError);
-    return { success: false, message: "Invitation could not be sent. The address may already have an account." };
-  }
+  const redirectTo = `${appUrl.replace(/\/$/, "")}/auth/callback?next=%2Factivate-account`;
+  let createdAuthUserId: string | null = null;
 
-  const { error: provisionError } = await (admin as any).rpc("provision_employee_invitation", {
-    p_organization_id: orgId,
-    p_employee_id: employee.id,
-    p_auth_user_id: invited.user.id,
-  });
-  if (provisionError) {
-    console.error("[inviteEmployeeAction] Account needs reconciliation", {
-      employeeId: employee.id, authUserId: invited.user.id, error: provisionError,
+  try {
+    const state = await readInvitationState(admin, email, employee.user_id);
+    if (!state.ok) return { success: false, message: state.message };
+
+    const plan = planEmployeeInvitation({
+      organizationId: orgId,
+      employee,
+      authUser: state.authUser,
+      profile: state.profile,
+      linkedEmployeeId: state.linkedEmployeeId,
     });
-    return { success: false, message: "The invitation was sent but account setup is incomplete. Contact an administrator before retrying." };
+
+    if (plan.action === "resend") {
+      const delivered = await deliverInvitation(admin, email, redirectTo);
+      if (!delivered) return { success: false, message: EMAIL_FAILED };
+      revalidatePath("/dashboard/employees");
+      return { success: true, message: "Employee invitation sent." };
+    }
+
+    if (plan.action === "refuse") {
+      return { success: false, message: invitationRefusalMessage(plan.reason) };
+    }
+
+    let authUserId: string;
+    if (plan.action === "create") {
+      const created = await admin.auth.admin.createUser({
+        email,
+        email_confirm: false,
+      });
+      if (created.error || !created.data.user) {
+        if (!isDuplicateEmail(created.error)) {
+          console.error("[inviteEmployeeAction] Auth user was not created", {
+            employeeId: employee.id,
+            code: created.error?.code ?? created.error?.status ?? null,
+          });
+          return { success: false, message: SEND_FAILED };
+        }
+        const raced = await adoptExistingAccount(admin, orgId, { ...employee, email });
+        if (!raced.ok) return { success: false, message: raced.message };
+        authUserId = raced.authUserId;
+      } else {
+        createdAuthUserId = created.data.user.id;
+        authUserId = created.data.user.id;
+      }
+    } else {
+      authUserId = plan.authUserId;
+    }
+
+    const { error: provisionError } = await admin.rpc("provision_employee_invitation", {
+      p_organization_id: orgId,
+      p_employee_id: employee.id,
+      p_auth_user_id: authUserId,
+    });
+    if (provisionError) {
+      console.error("[inviteEmployeeAction] provisioning failed", {
+        employeeId: employee.id,
+        authUserId,
+        code: provisionError.code,
+      });
+      if (!createdAuthUserId) return { success: false, message: PROVISION_FAILED };
+      return removeCreatedAuthUser(admin, createdAuthUserId);
+    }
+
+    const delivered = await deliverInvitation(admin, email, redirectTo);
+    if (!delivered) {
+      revalidatePath("/dashboard/employees");
+      return { success: false, message: EMAIL_FAILED };
+    }
+
+    revalidatePath("/dashboard/employees");
+    return { success: true, message: "Employee invitation sent." };
+  } catch {
+    console.error("[inviteEmployeeAction] invitation failed", {
+      employeeId: employee.id,
+      createdAuthUser: Boolean(createdAuthUserId),
+    });
+    if (createdAuthUserId) return removeCreatedAuthUser(admin, createdAuthUserId);
+    return { success: false, message: SEND_FAILED };
+  }
+}
+
+async function deliverInvitation(admin: AdminClient, email: string, redirectTo: string): Promise<boolean> {
+  const { error } = await admin.auth.admin.inviteUserByEmail(email, { redirectTo });
+  if (error) {
+    console.error("[inviteEmployeeAction] invitation email was not sent", {
+      code: error.code ?? error.status ?? null,
+    });
+    return false;
+  }
+  return true;
+}
+
+async function removeCreatedAuthUser(admin: AdminClient, authUserId: string): Promise<ActionResult> {
+  const { error } = await admin.auth.admin.deleteUser(authUserId, false);
+  if (error) {
+    console.error("[inviteEmployeeAction] reconciliation required", { authUserId });
+    return { success: false, message: RECONCILE_REQUIRED };
+  }
+  return { success: false, message: PROVISION_FAILED };
+}
+
+async function adoptExistingAccount(
+  admin: AdminClient,
+  organizationId: string,
+  employee: {
+    id: string;
+    organization_id: string;
+    user_id: string | null;
+    email: string;
+    employment_status: string;
+  }
+): Promise<{ ok: true; plan: Extract<InvitationPlan, { action: "reuse" }>; authUserId: string } | { ok: false; message: string }> {
+  const state = await readInvitationState(admin, employee.email, employee.user_id);
+  if (!state.ok) return state;
+  const plan = planEmployeeInvitation({
+    organizationId,
+    employee,
+    authUser: state.authUser,
+    profile: state.profile,
+    linkedEmployeeId: state.linkedEmployeeId,
+  });
+  if (plan.action !== "reuse") return { ok: false, message: ACCOUNT_EXISTS };
+  return { ok: true, plan, authUserId: plan.authUserId };
+}
+
+async function readInvitationState(
+  admin: AdminClient,
+  email: string,
+  employeeUserId: string | null
+): Promise<
+  | {
+      ok: true;
+      authUser: InvitationAuthUser | null;
+      profile: InvitationProfileLink | null;
+      linkedEmployeeId: string | null;
+    }
+  | { ok: false; message: string }
+> {
+  const { data, error } = await admin.rpc("lookup_auth_user_by_email", { p_email: email });
+  if (error) {
+    console.error("[inviteEmployeeAction] auth lookup failed", { code: error.code });
+    return { ok: false, message: SEND_FAILED };
+  }
+  if (data && data.length > 1) return { ok: false, message: ACCOUNT_EXISTS };
+
+  const authUser = data?.[0] ?? null;
+  const subjectId = authUser?.id ?? employeeUserId;
+  if (!subjectId) {
+    return { ok: true, authUser: null, profile: null, linkedEmployeeId: null };
   }
 
-  revalidatePath("/dashboard/employees");
-  return { success: true, message: "Employee invitation sent." };
+  const [profileResult, linkResult] = await Promise.all([
+    admin.from("profiles").select("id,organization_id,status").eq("id", subjectId).maybeSingle(),
+    admin.from("employees").select("id").eq("user_id", subjectId).maybeSingle(),
+  ]);
+  if (profileResult.error || linkResult.error) {
+    return { ok: false, message: SEND_FAILED };
+  }
+
+  return {
+    ok: true,
+    authUser,
+    profile: profileResult.data,
+    linkedEmployeeId: linkResult.data?.id ?? null,
+  };
+}
+
+function isDuplicateEmail(error: { code?: string; status?: number; message?: string } | null): boolean {
+  if (!error) return false;
+  if (error.code === "email_exists") return true;
+  return error.status === 422 && /already/i.test(error.message ?? "");
 }
