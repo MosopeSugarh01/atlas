@@ -133,6 +133,9 @@ Employee invitations only work when two email templates link to `/auth/confirm`.
 ### Onboarding documents
 Phase 3 stores onboarding uploads in the private Supabase Storage bucket `onboarding-documents`. Apply `supabase/migrations/20260110000000_phase3_onboarding.sql` before using checklists. Account activation moves an invited employee to `onboarding`. HR marks onboarding complete to set the employee `active`.
 
+### Leave management
+Phase 4 stores leave types, holidays, balances, requests, and request history. Apply `supabase/migrations/20260111000000_phase4_leave.sql` before using leave. Duration excludes weekends and organization holidays. Email alerts stay in Phase 8; request status is shown on the leave page.
+
 ### 4. Start Development Server
 ```bash
 npm run dev

@@ -20,6 +20,14 @@ export type OnboardingItemStatus =
   | "submitted"
   | "approved"
   | "revision_requested";
+export type LeaveTypeStatus = "active" | "archived";
+export type LeaveRequestStatus = "pending" | "approved" | "rejected" | "cancelled";
+export type LeaveRequestEventAction =
+  | "submitted"
+  | "approved"
+  | "rejected"
+  | "cancelled"
+  | "overridden";
 
 export type RoleType = "organization_admin" | "hr_admin" | "manager" | "employee";
 
@@ -80,6 +88,72 @@ export type Employee = {
   start_date: string | null;
   created_at: string;
   updated_at: string;
+};
+
+export type LeaveType = {
+  id: string;
+  organization_id: string;
+  name: string;
+  annual_days: number;
+  carries_over: boolean;
+  max_carry_over: number;
+  requires_approval: boolean;
+  status: LeaveTypeStatus;
+  created_at: string;
+  updated_at: string;
+};
+
+export type LeaveHoliday = {
+  id: string;
+  organization_id: string;
+  holiday_date: string;
+  name: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type LeaveBalance = {
+  id: string;
+  organization_id: string;
+  employee_id: string;
+  leave_type_id: string;
+  year: number;
+  allocated: number;
+  used: number;
+  pending: number;
+  carried_over: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type LeaveRequest = {
+  id: string;
+  organization_id: string;
+  employee_id: string;
+  leave_type_id: string;
+  start_date: string;
+  end_date: string;
+  duration_days: number;
+  reason: string | null;
+  status: LeaveRequestStatus;
+  approver_id: string | null;
+  reviewer_comment: string | null;
+  reviewed_at: string | null;
+  reviewed_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type LeaveRequestEvent = {
+  id: string;
+  organization_id: string;
+  request_id: string;
+  actor_employee_id: string | null;
+  action: LeaveRequestEventAction;
+  from_status: string | null;
+  to_status: string;
+  comment: string | null;
+  created_at: string;
 };
 
 export type Role = {
@@ -492,6 +566,117 @@ export type Database = {
         };
         Relationships: any[];
       };
+      leave_types: {
+        Row: LeaveType & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          name: string;
+          annual_days: number;
+          carries_over?: boolean;
+          max_carry_over?: number;
+          requires_approval?: boolean;
+          status?: LeaveTypeStatus;
+          created_at?: string;
+          updated_at?: string;
+          [key: string]: any;
+        };
+        Update: {
+          name?: string;
+          annual_days?: number;
+          carries_over?: boolean;
+          max_carry_over?: number;
+          requires_approval?: boolean;
+          status?: LeaveTypeStatus;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
+      leave_holidays: {
+        Row: LeaveHoliday & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          holiday_date: string;
+          name: string;
+          created_at?: string;
+          updated_at?: string;
+          [key: string]: any;
+        };
+        Update: {
+          holiday_date?: string;
+          name?: string;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
+      leave_balances: {
+        Row: LeaveBalance & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          employee_id: string;
+          leave_type_id: string;
+          year: number;
+          allocated: number;
+          used?: number;
+          pending?: number;
+          carried_over?: number;
+          [key: string]: any;
+        };
+        Update: {
+          allocated?: number;
+          used?: number;
+          pending?: number;
+          carried_over?: number;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
+      leave_requests: {
+        Row: LeaveRequest & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          employee_id: string;
+          leave_type_id: string;
+          start_date: string;
+          end_date: string;
+          duration_days: number;
+          reason?: string | null;
+          status?: LeaveRequestStatus;
+          approver_id?: string | null;
+          [key: string]: any;
+        };
+        Update: {
+          status?: LeaveRequestStatus;
+          reviewer_comment?: string | null;
+          reviewed_at?: string | null;
+          reviewed_by?: string | null;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
+      leave_request_events: {
+        Row: LeaveRequestEvent & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          request_id: string;
+          actor_employee_id?: string | null;
+          action: LeaveRequestEventAction;
+          from_status?: string | null;
+          to_status: string;
+          comment?: string | null;
+          created_at?: string;
+          [key: string]: any;
+        };
+        Update: {
+          comment?: string | null;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
       onboarding_reminders: {
         Row: OnboardingReminder & { [key: string]: any };
         Insert: {
@@ -581,6 +766,54 @@ export type Database = {
       };
       record_due_onboarding_reminders: {
         Args: Record<PropertyKey, never>;
+        Returns: number;
+      };
+      ensure_leave_balances: {
+        Args: Record<PropertyKey, never>;
+        Returns: number;
+      };
+      save_leave_type: {
+        Args: {
+          p_leave_type_id: string | null;
+          p_name: string;
+          p_annual_days: number;
+          p_carries_over: boolean;
+          p_max_carry_over: number;
+          p_requires_approval: boolean;
+        };
+        Returns: string;
+      };
+      archive_leave_type: {
+        Args: { p_leave_type_id: string };
+        Returns: undefined;
+      };
+      save_leave_holiday: {
+        Args: { p_holiday_id: string | null; p_holiday_date: string; p_name: string };
+        Returns: string;
+      };
+      delete_leave_holiday: {
+        Args: { p_holiday_id: string };
+        Returns: undefined;
+      };
+      submit_leave_request: {
+        Args: {
+          p_leave_type_id: string;
+          p_start_date: string;
+          p_end_date: string;
+          p_reason: string | null;
+        };
+        Returns: string;
+      };
+      cancel_leave_request: {
+        Args: { p_request_id: string };
+        Returns: undefined;
+      };
+      review_leave_request: {
+        Args: { p_request_id: string; p_decision: string; p_comment: string | null };
+        Returns: undefined;
+      };
+      leave_duration_days: {
+        Args: { p_organization_id: string; p_start: string; p_end: string };
         Returns: number;
       };
     };

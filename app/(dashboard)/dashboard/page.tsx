@@ -21,7 +21,12 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { countOpenOnboarding, loadOwnOnboardingSummary } from "@/features/onboarding/dashboard";
-import type { Employee, OnboardingAssignment } from "@/types/database.types";
+import {
+  countEmployeesOnLeave,
+  loadOwnLeaveSummary,
+  loadPendingLeaveApprovals,
+} from "@/features/leave/dashboard";
+import type { Employee, LeaveRequest, OnboardingAssignment } from "@/types/database.types";
 
 export default async function DashboardPage() {
   const session = await requireAuth();
@@ -34,6 +39,9 @@ export default async function DashboardPage() {
     const onboarding = organization
       ? await loadOwnOnboardingSummary(organization.id, session.id)
       : { assignment: null, outstanding: 0, nextItem: null };
+    const leave = organization
+      ? await loadOwnLeaveSummary(organization.id, session.id)
+      : { remaining: 0, pending: 0, typeName: "Leave" };
     return (
       <div className="space-y-6">
         <div>
@@ -49,14 +57,14 @@ export default async function DashboardPage() {
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <StatCard
             title="Leave Balance"
-            value="18 Days"
-            description="Annual leave remaining for this year"
+            value={`${leave.remaining} Days`}
+            description={`${leave.typeName} remaining for this year`}
             icon={CalendarDays}
           />
           <StatCard
             title="Pending Requests"
-            value="1"
-            description="HR inquiries or applications active"
+            value={String(leave.pending)}
+            description="Leave applications awaiting a decision"
             icon={LifeBuoy}
           />
           <StatCard
@@ -174,6 +182,24 @@ export default async function DashboardPage() {
   // 2. Manager Dashboard Foundation (Section 16)
   if (role === "manager") {
     const openOnboarding = organization ? await countOpenOnboarding(organization.id) : 0;
+    const supabase = createClient();
+    const { data: managerEmployee } = organization
+      ? await supabase
+          .from("employees")
+          .select("id")
+          .eq("organization_id", organization.id)
+          .eq("user_id", session.id)
+          .maybeSingle()
+      : { data: null };
+    const managerEmployeeId = (managerEmployee as { id: string } | null)?.id ?? null;
+    const pendingLeave =
+      organization && managerEmployeeId
+        ? await loadPendingLeaveApprovals(organization.id, managerEmployeeId)
+        : [];
+    const pendingPeople = await loadLeaveEmployeeNames(
+      organization?.id,
+      pendingLeave.map((request) => request.employee_id)
+    );
     return (
       <div className="space-y-6">
         <div>
@@ -194,7 +220,7 @@ export default async function DashboardPage() {
           />
           <StatCard
             title="Pending Approvals"
-            value="2 Requests"
+            value={`${pendingLeave.length} Request${pendingLeave.length === 1 ? "" : "s"}`}
             description="Leave requests awaiting your review"
             icon={Clock}
           />
@@ -220,24 +246,25 @@ export default async function DashboardPage() {
               <CardDescription>Leave and service requests requiring manager sign-off</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              <div className="flex items-center justify-between rounded-lg border p-3 bg-muted/20">
-                <div>
-                  <p className="text-sm font-semibold text-foreground">Chidi Anozie</p>
-                  <p className="text-xs text-muted-foreground">Annual Leave • 3 Days (Next Week)</p>
-                </div>
-                <Button asChild size="sm" variant="outline" className="h-7 text-xs">
-                  <Link href="/dashboard/leave">Review</Link>
-                </Button>
-              </div>
-              <div className="flex items-center justify-between rounded-lg border p-3 bg-muted/20">
-                <div>
-                  <p className="text-sm font-semibold text-foreground">Fatima Bello</p>
-                  <p className="text-xs text-muted-foreground">Medical Leave • 1 Day</p>
-                </div>
-                <Button asChild size="sm" variant="outline" className="h-7 text-xs">
-                  <Link href="/dashboard/leave">Review</Link>
-                </Button>
-              </div>
+              {pendingLeave.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No leave requests are waiting for review.</p>
+              ) : (
+                pendingLeave.map((request) => (
+                  <div key={request.id} className="flex items-center justify-between rounded-lg border p-3 bg-muted/20">
+                    <div>
+                      <p className="text-sm font-semibold text-foreground">
+                        {pendingPeople.get(request.employee_id) ?? "Employee"}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {request.duration_days} day{request.duration_days === 1 ? "" : "s"} · {request.start_date}
+                      </p>
+                    </div>
+                    <Button asChild size="sm" variant="outline" className="h-7 text-xs">
+                      <Link href="/dashboard/leave">Review</Link>
+                    </Button>
+                  </div>
+                ))
+              )}
             </CardContent>
           </Card>
 
@@ -271,6 +298,8 @@ export default async function DashboardPage() {
   if (role === "hr_admin") {
     const openOnboarding = organization ? await countOpenOnboarding(organization.id) : 0;
     const pipeline = organization ? await loadOnboardingPipeline(organization.id) : [];
+    const onLeave = organization ? await countEmployeesOnLeave(organization.id) : 0;
+    const pendingLeave = organization ? await loadPendingLeaveApprovals(organization.id) : [];
     return (
       <div className="space-y-6">
         <div>
@@ -297,7 +326,7 @@ export default async function DashboardPage() {
           />
           <StatCard
             title="Currently On Leave"
-            value="3"
+            value={String(onLeave)}
             description="Employees on approved leave"
             icon={CalendarDays}
           />
@@ -491,6 +520,23 @@ export default async function DashboardPage() {
       </div>
     </div>
   );
+}
+
+async function loadLeaveEmployeeNames(organizationId: string | undefined, employeeIds: string[]) {
+  const names = new Map<string, string>();
+  if (!organizationId || employeeIds.length === 0) return names;
+
+  const supabase = createClient();
+  const { data } = await supabase
+    .from("employees")
+    .select("id, first_name, last_name")
+    .eq("organization_id", organizationId)
+    .in("id", employeeIds);
+
+  for (const employee of (data as Pick<Employee, "id" | "first_name" | "last_name">[] | null) ?? []) {
+    names.set(employee.id, formatFullName(employee.first_name, employee.last_name));
+  }
+  return names;
 }
 
 async function loadOnboardingPipeline(organizationId: string) {
