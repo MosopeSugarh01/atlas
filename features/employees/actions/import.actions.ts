@@ -266,6 +266,7 @@ function stampImportRows(
   organizationId: string
 ): EmployeeImportInsert[] {
   return rows.map((row) => ({
+    id: row.id,
     organization_id: organizationId,
     user_id: null,
     employee_number: row.employee_number,
