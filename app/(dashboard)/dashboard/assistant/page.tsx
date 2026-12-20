@@ -1,10 +1,18 @@
 import { requireAuth } from "@/lib/auth/server";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { hasPermission } from "@/lib/permissions/rbac";
+import { PERMISSIONS } from "@/types/permissions.types";
 import { Badge } from "@/components/ui/badge";
-import { Bot, Sparkles, Shield, CheckCircle2 } from "lucide-react";
+import { Sparkles } from "lucide-react";
+import { AssistantChat } from "@/features/assistant/components/AssistantChat";
+import { ReindexKnowledgeButton } from "@/features/assistant/components/ReindexKnowledgeButton";
+import { loadAssistantSession } from "@/features/assistant/load";
+import { aiProviderConfigured } from "@/features/assistant/provider";
 
 export default async function AssistantPage() {
   const session = await requireAuth();
+  const conversation = session.organization
+    ? await loadAssistantSession(session.organization.id, session.id)
+    : { sessionId: null, messages: [], pending: null };
 
   return (
     <div className="space-y-6">
@@ -15,29 +23,20 @@ export default async function AssistantPage() {
             <Sparkles className="h-5 w-5 text-primary" />
           </h1>
           <p className="text-sm text-muted-foreground">
-            Permission-aware AI assistant grounded in authorized company policies and workflows.
+            Permission-aware answers from authorized company documents, your own HR records, and role-specific chat help.
           </p>
         </div>
-        <Badge variant="info">Phase 7 Module</Badge>
+        <div className="flex items-center gap-2">
+          {hasPermission(session.permissions, PERMISSIONS.DOCUMENTS_CREATE) ? <ReindexKnowledgeButton /> : null}
+          <Badge variant="info">{aiProviderConfigured() ? "Model connected" : "Grounded fallback"}</Badge>
+        </div>
       </div>
 
-      <Card className="border-dashed">
-        <CardHeader className="text-center pb-2">
-          <div className="mx-auto rounded-full bg-primary/10 p-3 text-primary w-fit mb-2">
-            <Bot className="h-6 w-6" />
-          </div>
-          <CardTitle className="text-lg">AI Assistant Guardrail Foundation Active</CardTitle>
-          <CardDescription className="max-w-md mx-auto">
-            Security requirements (SEC-006, SEC-007, SEC-008) are defined: RAG retrieval will inherit the requesting user&apos;s token and permissions with zero raw database execution.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="text-center pt-2 space-y-2">
-          <div className="inline-flex items-center space-x-1.5 text-xs text-muted-foreground">
-            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-            <span>Permission filter injection & pgvector embedding pipeline will be activated in Phase 7</span>
-          </div>
-        </CardContent>
-      </Card>
+      <AssistantChat
+        sessionId={conversation.sessionId}
+        messages={conversation.messages}
+        pending={conversation.pending}
+      />
     </div>
   );
 }

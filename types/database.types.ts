@@ -292,6 +292,49 @@ export type AuditLog = {
   created_at: string;
 };
 
+export type KnowledgeChunk = {
+  id: string;
+  organization_id: string;
+  document_id: string;
+  version_id: string;
+  chunk_index: number;
+  content_text: string;
+  permission_scope: Json;
+  created_at: string;
+};
+
+export type AiChatSession = {
+  id: string;
+  organization_id: string;
+  profile_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AiChatMessage = {
+  id: string;
+  organization_id: string;
+  session_id: string;
+  profile_id: string;
+  role: "user" | "assistant";
+  content: string;
+  citations: Json;
+  created_at: string;
+};
+
+export type AiPendingAction = {
+  id: string;
+  organization_id: string;
+  profile_id: string;
+  session_id: string;
+  action_type: "leave_request" | "announcement_publish";
+  payload: Json;
+  status: "pending" | "confirmed" | "cancelled";
+  created_at: string;
+  resolved_at: string | null;
+};
+
 export type Role = {
   id: string;
   organization_id: string | null;
@@ -999,6 +1042,66 @@ export type Database = {
         };
         Relationships: any[];
       };
+      knowledge_chunks: {
+        Row: KnowledgeChunk & { [key: string]: any };
+        Insert: {
+          organization_id: string;
+          document_id: string;
+          version_id: string;
+          chunk_index: number;
+          content_text: string;
+          [key: string]: any;
+        };
+        Update: {
+          content_text?: string;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
+      ai_chat_sessions: {
+        Row: AiChatSession & { [key: string]: any };
+        Insert: {
+          organization_id: string;
+          profile_id: string;
+          [key: string]: any;
+        };
+        Update: {
+          title?: string;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
+      ai_chat_messages: {
+        Row: AiChatMessage & { [key: string]: any };
+        Insert: {
+          organization_id: string;
+          session_id: string;
+          profile_id: string;
+          role: "user" | "assistant";
+          content: string;
+          [key: string]: any;
+        };
+        Update: {
+          content?: string;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
+      ai_pending_actions: {
+        Row: AiPendingAction & { [key: string]: any };
+        Insert: {
+          organization_id: string;
+          profile_id: string;
+          session_id: string;
+          action_type: "leave_request" | "announcement_publish";
+          [key: string]: any;
+        };
+        Update: {
+          status?: "pending" | "confirmed" | "cancelled";
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
       audit_logs: {
         Row: AuditLog & { [key: string]: any };
         Insert: {
@@ -1265,6 +1368,34 @@ export type Database = {
       load_analytics_snapshot: {
         Args: Record<PropertyKey, never>;
         Returns: Json;
+      };
+      replace_knowledge_chunks: {
+        Args: { p_document_id: string; p_chunks: Json };
+        Returns: number;
+      };
+      match_knowledge_chunks: {
+        Args: { p_query: string; p_embedding?: number[] | null; p_match_count?: number };
+        Returns: Json;
+      };
+      ensure_ai_chat_session: {
+        Args: { p_session_id?: string | null };
+        Returns: string;
+      };
+      append_ai_chat_message: {
+        Args: { p_session_id: string; p_role: string; p_content: string; p_citations?: Json };
+        Returns: string;
+      };
+      create_ai_pending_action: {
+        Args: { p_session_id: string; p_action_type: string; p_payload: Json };
+        Returns: string;
+      };
+      resolve_ai_pending_action: {
+        Args: { p_action_id: string; p_decision: string };
+        Returns: Json;
+      };
+      log_ai_interaction: {
+        Args: { p_session_id: string; p_intent: string; p_metadata?: Json };
+        Returns: string;
       };
     };
     Enums: {
