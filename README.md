@@ -120,6 +120,16 @@ Or execute the SQL scripts directly in your Supabase SQL Editor in order:
 2. `supabase/migrations/20260101000001_phase0_rls.sql`
 3. `supabase/seed/seed.sql`
 
+### Invitation Emails (hosted Supabase project)
+Employee invitations only work when two email templates link to `/auth/confirm`. In the Supabase dashboard, open **Authentication → Emails → Templates** and replace `{{ .ConfirmationURL }}` in each link:
+
+| Template | Link to use |
+| --- | --- |
+| Invite user | `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=invite` |
+| Magic Link | `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email` |
+
+**Authentication → URL Configuration → Site URL** must be the address of this app, with no trailing slash. The local Supabase stack reads the same templates from `supabase/templates`.
+
 ### 4. Start Development Server
 ```bash
 npm run dev

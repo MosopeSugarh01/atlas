@@ -1,7 +1,7 @@
 /**
  * Account access for a signed-in user is decided by the employee row linked to
  * that user inside their own organization. profiles.status is a different
- * column and is not consulted.
+ * column and is not consulted here. Invitation activation is enforced separately.
  *
  * This is the same rule as public.auth_employee_access_blocked(): any linked
  * row in the caller's organization with status suspended or offboarded blocks
@@ -109,7 +109,8 @@ export function decideRequestGate(input: {
 export type HomeSessionDecision =
   | { kind: "marketing" }
   | { kind: "dashboard" }
-  | { kind: "login"; reason: "employment-access" | "employment-access-check" };
+  | { kind: "activate" }
+  | { kind: "login"; reason: "employment-access" | "employment-access-check" | "activation-check" };
 
 /**
  * Home page outcome after middleware. A blocked session goes to the same login
@@ -121,13 +122,19 @@ export function decideHomeSession(input: {
   hasProfile: boolean;
   blocked: boolean;
   checkFailed: boolean;
+  activation?: "allowed" | "invited" | "unknown";
 }): HomeSessionDecision {
+  const activation = input.activation ?? "allowed";
   if (input.hasSession && (input.blocked || input.checkFailed)) {
     return {
       kind: "login",
       reason: input.checkFailed ? "employment-access-check" : "employment-access",
     };
   }
+  if (input.hasSession && activation === "unknown") {
+    return { kind: "login", reason: "activation-check" };
+  }
+  if (input.hasSession && activation === "invited") return { kind: "activate" };
   if (input.hasSession && input.hasProfile) return { kind: "dashboard" };
   return { kind: "marketing" };
 }
@@ -135,6 +142,12 @@ export function decideHomeSession(input: {
 export function loginErrorMessage(reason: string | null | undefined): string | null {
   if (reason === "employment-access") return EMPLOYMENT_ACCESS_DENIED_MESSAGE;
   if (reason === "employment-access-check") return EMPLOYMENT_ACCESS_CHECK_FAILED_MESSAGE;
+  if (reason === "activation-check") {
+    return "Atlas could not verify whether this account has been activated. Please try again.";
+  }
+  if (reason === "auth-callback") {
+    return "This invitation link is invalid or has expired. Ask an administrator to send a new one.";
+  }
   return null;
 }
 

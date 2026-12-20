@@ -1,8 +1,11 @@
 -- Read-only check for duplicate non-null employees.user_id values.
 --
 -- Safe to paste into the Supabase SQL editor before applying
--- 20260105000000_phase2_employee_status_access.sql. This file contains one
--- SELECT. It does not INSERT, UPDATE, DELETE, or change employment status.
+-- 20260105000000_phase2_employee_status_access.sql or
+-- 20260107000000_employee_user_id_unique.sql. The unique-index migration
+-- aborts while this query returns any row and does not delete or rewrite
+-- employee rows. This file contains one SELECT. It does not INSERT, UPDATE,
+-- DELETE, or change employment status.
 -- Do not turn the result into a cleanup script from here. Review each row
 -- first. auth_employee_access_blocked() blocks a user when ANY linked row in
 -- that user's own organization is suspended or offboarded, even if another

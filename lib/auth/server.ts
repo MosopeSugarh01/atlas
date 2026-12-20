@@ -101,6 +101,10 @@ export async function requireAuth(): Promise<CurrentUserSession> {
     redirect("/login");
   }
 
+  if (session.profile.status === "invited") {
+    redirect("/activate-account");
+  }
+
   return session;
 }
 
