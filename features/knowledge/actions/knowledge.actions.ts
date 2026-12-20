@@ -16,6 +16,7 @@ import {
   knowledgeDocumentIdSchema,
   knowledgeDocumentMetaSchema,
 } from "../validations/knowledge.schema";
+import { indexKnowledgeDocument } from "@/features/assistant/index-document";
 
 function fieldErrorsFrom(error: { errors: { path: (string | number)[]; message: string }[] }) {
   const fieldErrors: Record<string, string> = {};
@@ -142,6 +143,7 @@ export async function uploadKnowledgeDocumentAction(formData: FormData): Promise
       return { success: false, message: stored.message ?? "The document file could not be uploaded." };
     }
 
+    await indexKnowledgeDocument(data as string);
     refreshKnowledge();
     return { success: true, data: { id: data as string }, message: "Document uploaded." };
   } catch (error) {
@@ -183,6 +185,7 @@ export async function uploadKnowledgeDocumentVersionAction(formData: FormData): 
     });
     if (!stored.success) return stored;
 
+    await indexKnowledgeDocument(document.id as string);
     refreshKnowledge();
     return { success: true, message: "New version uploaded." };
   } catch (error) {
@@ -207,6 +210,7 @@ export async function archiveKnowledgeDocumentAction(rawData: unknown): Promise<
       return { success: false, message: knowledgeErrorMessage(error, "The document could not be archived.") };
     }
 
+    await indexKnowledgeDocument(parsed.data.document_id);
     refreshKnowledge();
     return { success: true, message: "Document archived." };
   } catch (error) {

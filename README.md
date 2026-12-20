@@ -148,6 +148,9 @@ Phase 8 stores announcements, the in-app notification log, and notification pref
 ### Analytics and audit
 Phase 9 adds operational analytics, role dashboards with live counts, and an append-only audit log. Apply `supabase/migrations/20260115000000_phase9_analytics_audit.sql` before using Analytics or Audit Logs. HR and organization admins see organization-wide metrics. Managers see the same reports scoped to their direct team. Organization admins can review administrative updates, profile edits, leave approvals, and role changes.
 
+### AI assistant
+Phase 7 indexes the current authorized knowledge versions and adds Ask Atlas. Apply `supabase/migrations/20260116000000_phase7_ai_layer.sql` before using the assistant. Retrieval is tenant-scoped and permission-aware. Answers cite source documents and say when information is unavailable. Leave requests and HR announcements prepared in chat run only after explicit confirmation. Set `AI_PROVIDER_API_KEY` to use OpenAI or Anthropic. Without a key, Ask Atlas still answers from authorized documents and personal leave context.
+
 ### 4. Start Development Server
 ```bash
 npm run dev
