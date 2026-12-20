@@ -21,6 +21,7 @@ import { OnboardingReminderBanner } from "@/features/onboarding/components/Onboa
 import { OnboardingReviewPanel } from "@/features/onboarding/components/OnboardingReviewPanel";
 import { OnboardingTemplateForm } from "@/features/onboarding/components/OnboardingTemplateForm";
 import { ArchiveTemplateButton } from "@/features/onboarding/components/ArchiveTemplateButton";
+import { outstandingOnboardingItems } from "@/features/onboarding/progress";
 
 export default async function OnboardingPage() {
   const session = await requireAuth();
@@ -94,6 +95,7 @@ export default async function OnboardingPage() {
     : { data: [] };
 
   const checklistItems = (ownItems as OnboardingAssignmentItem[] | null) ?? [];
+  const liveOutstanding = outstandingOnboardingItems(checklistItems);
 
   const { data: visibleEmployees } = await supabase
     .from("employees")
@@ -173,10 +175,10 @@ export default async function OnboardingPage() {
         </p>
       </div>
 
-      {reminder && (
+      {reminder && liveOutstanding > 0 && (
         <OnboardingReminderBanner
           reminderId={reminder.id}
-          outstandingCount={reminder.outstanding_count}
+          outstandingCount={liveOutstanding}
         />
       )}
 
