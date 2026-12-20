@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { PERMISSIONS } from "@/types/permissions.types";
 import { hasPermission } from "@/lib/permissions/rbac";
 import { EmployeeTable, EmployeeWithRelations } from "@/features/employees/components/EmployeeTable";
+import { invitationControlsByEmployee } from "@/features/employees/invitations/invitation-controls";
 import { Department, Employee } from "@/types/database.types";
 
 export default async function EmployeesPage() {
@@ -31,6 +32,8 @@ export default async function EmployeesPage() {
 
   const canCreate = hasPermission(session.permissions, PERMISSIONS.EMPLOYEES_CREATE);
   const canEdit = hasPermission(session.permissions, PERMISSIONS.EMPLOYEES_UPDATE);
+  // Same permission inviteEmployeeAction requires. The action checks it again.
+  const canInvite = hasPermission(session.permissions, PERMISSIONS.USERS_MANAGE);
 
   const supabase = createClient();
 
@@ -51,6 +54,27 @@ export default async function EmployeesPage() {
     .order("name", { ascending: true });
 
   const departments = (rawDepartments as Department[]) || [];
+
+  // Accounts that were invited and have not been activated. If this read
+  // fails, linked employees get no resend control; unlinked ones can still
+  // be invited, and the server decides either way.
+  const invitedProfileIds = new Set<string>();
+  if (canInvite) {
+    const { data: invitedProfiles, error: invitedProfilesError } = await supabase
+      .from("profiles")
+      .select("id")
+      .eq("organization_id", organization.id)
+      .eq("status", "invited");
+    if (invitedProfilesError) {
+      console.error("[EmployeesPage invited profiles]:", invitedProfilesError.message);
+    }
+    for (const profile of (invitedProfiles as { id: string }[] | null) ?? []) {
+      invitedProfileIds.add(profile.id);
+    }
+  }
+  const invitationControls = canInvite
+    ? invitationControlsByEmployee(employees, invitedProfileIds)
+    : {};
 
   // Map relations (department and manager)
   const employeesWithRelations: EmployeeWithRelations[] = employees.map((emp) => {
@@ -73,6 +97,7 @@ export default async function EmployeesPage() {
             email: mgr.email,
           }
         : null,
+      invitationControl: invitationControls[emp.id] ?? "none",
     };
   });
 
@@ -82,6 +107,7 @@ export default async function EmployeesPage() {
       departments={departments}
       canCreate={canCreate}
       canEdit={canEdit}
+      canInvite={canInvite}
     />
   );
 }
