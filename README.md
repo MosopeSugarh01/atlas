@@ -136,6 +136,9 @@ Phase 3 stores onboarding uploads in the private Supabase Storage bucket `onboar
 ### Leave management
 Phase 4 stores leave types, holidays, balances, requests, and request history. Apply `supabase/migrations/20260111000000_phase4_leave.sql` before using leave. Duration excludes weekends and organization holidays. Email alerts stay in Phase 8; request status is shown on the leave page.
 
+### HR requests
+Phase 5 stores HR request categories, tickets, attachments, and ticket history. Apply `supabase/migrations/20260112000000_phase5_hr_requests.sql` before using the queue. Attachments live in the private `hr-request-attachments` bucket. Email alerts stay in Phase 8; ticket status is shown on the HR Requests page.
+
 ### 4. Start Development Server
 ```bash
 npm run dev
