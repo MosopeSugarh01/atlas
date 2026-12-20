@@ -20,5 +20,16 @@ additional_redirect_urls = ["http://localhost:3000/**"]
 jwt_expiry = 3600
 enable_signup = true
 
+# Invitation emails must link to /auth/confirm with the token hash. The hosted
+# project does not read these files: paste the same link into the Invite user
+# and Magic Link templates in the dashboard.
+[auth.email.template.invite]
+subject = "You have been invited to Atlas"
+content_path = "./supabase/templates/invite.html"
+
+[auth.email.template.magic_link]
+subject = "Finish setting up your Atlas account"
+content_path = "./supabase/templates/magic_link.html"
+
 [storage]
 file_size_limit = "50MiB"

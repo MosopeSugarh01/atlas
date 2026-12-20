@@ -1,3 +1,4 @@
+import { EMAIL_LINK_PATH } from "@/lib/auth/email-link";
 import { decideRequestGate, type RequestGate } from "@/lib/auth/employment-access";
 
 /**
@@ -20,7 +21,9 @@ export type AppRequestDecision =
   | { kind: "activate" }
   | { kind: "login"; reason: "activation-check" };
 
-const ACTIVATION_PATHS = ["/activate-account", "/auth/callback"];
+// /auth/confirm is here so an invited user who still has a session from an
+// earlier link can open a fresh one.
+const ACTIVATION_PATHS = ["/activate-account", "/auth/callback", EMAIL_LINK_PATH];
 
 export function isActivationPath(pathname: string): boolean {
   return ACTIVATION_PATHS.some((path) => pathname === path);
