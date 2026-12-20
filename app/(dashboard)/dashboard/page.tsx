@@ -26,7 +26,9 @@ import {
   loadOwnLeaveSummary,
   loadPendingLeaveApprovals,
 } from "@/features/leave/dashboard";
-import type { Employee, LeaveRequest, OnboardingAssignment } from "@/types/database.types";
+import { countOpenHrRequests, loadOpenHrRequests } from "@/features/requests/dashboard";
+import { hrRequestStatusLabel } from "@/features/requests/status";
+import type { Employee, HrRequest, LeaveRequest, OnboardingAssignment } from "@/types/database.types";
 
 export default async function DashboardPage() {
   const session = await requireAuth();
@@ -42,6 +44,18 @@ export default async function DashboardPage() {
     const leave = organization
       ? await loadOwnLeaveSummary(organization.id, session.id)
       : { remaining: 0, pending: 0, typeName: "Leave" };
+    const supabase = createClient();
+    const { data: ownEmployee } = organization
+      ? await supabase
+          .from("employees")
+          .select("id")
+          .eq("organization_id", organization.id)
+          .eq("user_id", session.id)
+          .maybeSingle()
+      : { data: null };
+    const openHrRequests = organization
+      ? await countOpenHrRequests(organization.id, (ownEmployee as { id: string } | null)?.id ?? null)
+      : 0;
     return (
       <div className="space-y-6">
         <div>
@@ -63,8 +77,8 @@ export default async function DashboardPage() {
           />
           <StatCard
             title="Pending Requests"
-            value={String(leave.pending)}
-            description="Leave applications awaiting a decision"
+            value={String(openHrRequests)}
+            description="Open HR service requests"
             icon={LifeBuoy}
           />
           <StatCard
@@ -300,6 +314,12 @@ export default async function DashboardPage() {
     const pipeline = organization ? await loadOnboardingPipeline(organization.id) : [];
     const onLeave = organization ? await countEmployeesOnLeave(organization.id) : 0;
     const pendingLeave = organization ? await loadPendingLeaveApprovals(organization.id) : [];
+    const openHrRequests = organization ? await countOpenHrRequests(organization.id) : 0;
+    const hrQueue = organization ? await loadOpenHrRequests(organization.id) : [];
+    const hrPeople = await loadLeaveEmployeeNames(
+      organization?.id,
+      hrQueue.map((request) => request.requester_id)
+    );
     return (
       <div className="space-y-6">
         <div>
@@ -320,7 +340,7 @@ export default async function DashboardPage() {
           />
           <StatCard
             title="Pending Requests"
-            value="5"
+            value={String(openHrRequests)}
             description="Open tickets in HR queue"
             icon={LifeBuoy}
           />
@@ -344,25 +364,28 @@ export default async function DashboardPage() {
             <CardHeader>
               <CardTitle className="text-base flex items-center justify-between">
                 <span>HR Request Queue</span>
-                <Badge variant="outline">5 Open</Badge>
+                <Badge variant="outline">{openHrRequests} Open</Badge>
               </CardTitle>
               <CardDescription>Service inquiries and document requests from staff</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              <div className="flex items-center justify-between rounded-lg border p-3 bg-muted/20">
-                <div>
-                  <p className="text-sm font-semibold text-foreground">Employment Letter Request</p>
-                  <p className="text-xs text-muted-foreground">Requester: Tunde Davies • Priority: Normal</p>
-                </div>
-                <Badge variant="warning">Pending</Badge>
-              </div>
-              <div className="flex items-center justify-between rounded-lg border p-3 bg-muted/20">
-                <div>
-                  <p className="text-sm font-semibold text-foreground">Benefits Inquiry</p>
-                  <p className="text-xs text-muted-foreground">Requester: Zainab Musa • Priority: High</p>
-                </div>
-                <Badge variant="info">In Review</Badge>
-              </div>
+              {hrQueue.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No open HR requests.</p>
+              ) : (
+                hrQueue.map((request: HrRequest) => (
+                  <div key={request.id} className="flex items-center justify-between rounded-lg border p-3 bg-muted/20">
+                    <div>
+                      <p className="text-sm font-semibold text-foreground">{request.subject}</p>
+                      <p className="text-xs text-muted-foreground">
+                        Requester: {hrPeople.get(request.requester_id) ?? "Employee"}
+                      </p>
+                    </div>
+                    <Badge variant={request.status === "pending" ? "warning" : "info"}>
+                      {hrRequestStatusLabel(request.status)}
+                    </Badge>
+                  </div>
+                ))
+              )}
             </CardContent>
           </Card>
 

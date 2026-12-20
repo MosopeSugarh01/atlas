@@ -28,6 +28,9 @@ export type LeaveRequestEventAction =
   | "rejected"
   | "cancelled"
   | "overridden";
+export type HrRequestCategoryStatus = "active" | "archived";
+export type HrRequestStatus = "pending" | "in_review" | "processing" | "completed" | "rejected";
+export type HrRequestEventAction = "submitted" | "assigned" | "status_changed" | "attachment_added";
 
 export type RoleType = "organization_admin" | "hr_admin" | "manager" | "employee";
 
@@ -152,6 +155,53 @@ export type LeaveRequestEvent = {
   action: LeaveRequestEventAction;
   from_status: string | null;
   to_status: string;
+  comment: string | null;
+  created_at: string;
+};
+
+export type HrRequestCategory = {
+  id: string;
+  organization_id: string;
+  name: string;
+  status: HrRequestCategoryStatus;
+  created_at: string;
+  updated_at: string;
+};
+
+export type HrRequest = {
+  id: string;
+  organization_id: string;
+  requester_id: string;
+  category_id: string;
+  subject: string;
+  description: string;
+  status: HrRequestStatus;
+  assigned_hr_id: string | null;
+  resolution_notes: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type HrRequestAttachment = {
+  id: string;
+  organization_id: string;
+  request_id: string;
+  requester_id: string;
+  storage_path: string;
+  file_name: string;
+  file_size: number;
+  content_type: string;
+  created_at: string;
+};
+
+export type HrRequestEvent = {
+  id: string;
+  organization_id: string;
+  request_id: string;
+  actor_employee_id: string | null;
+  action: HrRequestEventAction;
+  from_status: string | null;
+  to_status: string | null;
   comment: string | null;
   created_at: string;
 };
@@ -695,6 +745,82 @@ export type Database = {
         };
         Relationships: any[];
       };
+      hr_request_categories: {
+        Row: HrRequestCategory & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          name: string;
+          status?: HrRequestCategoryStatus;
+          [key: string]: any;
+        };
+        Update: {
+          name?: string;
+          status?: HrRequestCategoryStatus;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
+      hr_requests: {
+        Row: HrRequest & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          requester_id: string;
+          category_id: string;
+          subject: string;
+          description: string;
+          status?: HrRequestStatus;
+          assigned_hr_id?: string | null;
+          resolution_notes?: string | null;
+          [key: string]: any;
+        };
+        Update: {
+          status?: HrRequestStatus;
+          assigned_hr_id?: string | null;
+          resolution_notes?: string | null;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
+      hr_request_attachments: {
+        Row: HrRequestAttachment & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          request_id: string;
+          requester_id: string;
+          storage_path: string;
+          file_name: string;
+          file_size: number;
+          content_type: string;
+          [key: string]: any;
+        };
+        Update: {
+          file_name?: string;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
+      hr_request_events: {
+        Row: HrRequestEvent & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          request_id: string;
+          actor_employee_id?: string | null;
+          action: HrRequestEventAction;
+          from_status?: string | null;
+          to_status?: string | null;
+          comment?: string | null;
+          [key: string]: any;
+        };
+        Update: {
+          comment?: string | null;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
       profile_roles: {
         Row: ProfileRole & { [key: string]: any };
         Insert: {
@@ -815,6 +941,40 @@ export type Database = {
       leave_duration_days: {
         Args: { p_organization_id: string; p_start: string; p_end: string };
         Returns: number;
+      };
+      ensure_hr_request_categories: {
+        Args: Record<PropertyKey, never>;
+        Returns: number;
+      };
+      save_hr_request_category: {
+        Args: { p_category_id: string | null; p_name: string };
+        Returns: string;
+      };
+      archive_hr_request_category: {
+        Args: { p_category_id: string };
+        Returns: undefined;
+      };
+      submit_hr_request: {
+        Args: { p_category_id: string; p_subject: string; p_description: string };
+        Returns: string;
+      };
+      add_hr_request_attachment: {
+        Args: {
+          p_request_id: string;
+          p_storage_path: string;
+          p_file_name: string;
+          p_file_size: number;
+          p_content_type: string;
+        };
+        Returns: string;
+      };
+      assign_hr_request: {
+        Args: { p_request_id: string; p_assignee_id: string };
+        Returns: undefined;
+      };
+      update_hr_request_status: {
+        Args: { p_request_id: string; p_status: string; p_resolution_notes: string | null };
+        Returns: undefined;
       };
     };
     Enums: {
