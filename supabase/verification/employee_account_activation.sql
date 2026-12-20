@@ -1,6 +1,7 @@
 -- Disposable proof for employee account activation.
--- Not part of Vitest. Creates a stub schema and applies only
--- 20260108000000_employee_account_activation.sql.
+-- Not part of Vitest. Creates a stub schema and applies
+-- 20260108000000_employee_account_activation.sql and
+-- 20260109000000_activation_sets_employment_active.sql.
 --
 --   sudo -u postgres psql -c "DROP DATABASE IF EXISTS atlas_activation_iso;"
 --   sudo -u postgres psql -c "CREATE DATABASE atlas_activation_iso;"
@@ -50,19 +51,26 @@ CREATE TABLE public.employees (
 );
 
 \ir ../migrations/20260108000000_employee_account_activation.sql
+\ir ../migrations/20260109000000_activation_sets_employment_active.sql
 
 DROP TRIGGER IF EXISTS protect_profile_authorization_fields ON public.profiles;
 CREATE TRIGGER protect_profile_authorization_fields
 BEFORE INSERT OR UPDATE ON public.profiles
 FOR EACH ROW EXECUTE FUNCTION public.protect_profile_authorization_fields();
 
+DROP TRIGGER IF EXISTS protect_employee_restricted_fields ON public.employees;
+CREATE TRIGGER protect_employee_restricted_fields
+BEFORE UPDATE ON public.employees
+FOR EACH ROW EXECUTE FUNCTION public.protect_employee_restricted_fields();
+
 GRANT USAGE ON SCHEMA public TO authenticated;
 GRANT USAGE ON SCHEMA auth TO authenticated;
 GRANT SELECT, UPDATE ON public.profiles TO authenticated;
-GRANT SELECT ON public.employees TO authenticated;
+GRANT SELECT, UPDATE ON public.employees TO authenticated;
 GRANT EXECUTE ON FUNCTION auth.uid() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.auth_has_permission(text) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.protect_profile_authorization_fields() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.protect_employee_restricted_fields() TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.attacker_flip()
 RETURNS void
@@ -150,7 +158,25 @@ BEGIN
   END;
   RAISE NOTICE 'PASS direct role change rejected';
 
-  -- Same-organization activation succeeds once and does not change role or employment.
+  -- Direct self-update of employment_status stays rejected.
+  BEGIN
+    EXECUTE 'SET LOCAL ROLE authenticated';
+    UPDATE public.employees SET employment_status = 'active' WHERE user_id = invited;
+    RAISE EXCEPTION 'direct employment update succeeded';
+  EXCEPTION
+    WHEN OTHERS THEN
+      IF SQLERRM = 'direct employment update succeeded' OR SQLSTATE <> '42501' THEN
+        RAISE EXCEPTION 'FAIL employment update error was % %', SQLSTATE, SQLERRM;
+      END IF;
+  END;
+  SELECT employment_status INTO v_employment FROM public.employees WHERE user_id = invited;
+  IF v_employment <> 'invited' THEN
+    RAISE EXCEPTION 'FAIL direct employment update changed status to %', v_employment;
+  END IF;
+  RAISE NOTICE 'PASS direct employment status change rejected';
+
+  -- Same-organization activation succeeds once, keeps the role, and marks
+  -- the invited employee active.
   PERFORM set_config('atlas.invited_activation', '', true);
   BEGIN
     EXECUTE 'SET LOCAL ROLE authenticated';
@@ -163,11 +189,11 @@ BEGIN
   FROM public.profiles WHERE id = invited;
   SELECT employment_status INTO v_employment
   FROM public.employees WHERE user_id = invited;
-  IF v_status <> 'active' OR v_role <> 'employee' OR v_org <> org_a OR v_employment <> 'invited' THEN
+  IF v_status <> 'active' OR v_role <> 'employee' OR v_org <> org_a OR v_employment <> 'active' THEN
     RAISE EXCEPTION 'FAIL activation result status=% role=% org=% employment=%',
       v_status, v_role, v_org, v_employment;
   END IF;
-  RAISE NOTICE 'PASS activation updates only profile status';
+  RAISE NOTICE 'PASS activation updates profile status and employment status';
 
   -- Repeated activation does not run again.
   BEGIN
