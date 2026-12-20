@@ -139,6 +139,9 @@ Phase 4 stores leave types, holidays, balances, requests, and request history. A
 ### HR requests
 Phase 5 stores HR request categories, tickets, attachments, and ticket history. Apply `supabase/migrations/20260112000000_phase5_hr_requests.sql` before using the queue. Attachments live in the private `hr-request-attachments` bucket. Email alerts stay in Phase 8; ticket status is shown on the HR Requests page.
 
+### Knowledge store
+Phase 6 stores company documents, version history, and access policies. Apply `supabase/migrations/20260113000000_phase6_knowledge_store.sql` before using Documents & Knowledge. Files live in the private `knowledge-documents` bucket. Employees can search and open only authorized current versions. Vector indexing and the AI assistant stay in Phase 7.
+
 ### 4. Start Development Server
 ```bash
 npm run dev

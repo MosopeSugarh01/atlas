@@ -2,7 +2,7 @@
 const nextConfig = {
   experimental: {
     serverActions: {
-      // Onboarding documents and HR request attachments are capped at 10 MB.
+      // Onboarding documents, HR request attachments, and knowledge documents are capped at 10 MB.
       bodySizeLimit: "12mb",
     },
   },

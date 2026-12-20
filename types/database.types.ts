@@ -31,6 +31,8 @@ export type LeaveRequestEventAction =
 export type HrRequestCategoryStatus = "active" | "archived";
 export type HrRequestStatus = "pending" | "in_review" | "processing" | "completed" | "rejected";
 export type HrRequestEventAction = "submitted" | "assigned" | "status_changed" | "attachment_added";
+export type KnowledgeDocumentStatus = "active" | "archived";
+export type KnowledgeAccessLevel = "organization" | "department" | "role" | "hr";
 
 export type RoleType = "organization_admin" | "hr_admin" | "manager" | "employee";
 
@@ -203,6 +205,35 @@ export type HrRequestEvent = {
   from_status: string | null;
   to_status: string | null;
   comment: string | null;
+  created_at: string;
+};
+
+export type KnowledgeDocument = {
+  id: string;
+  organization_id: string;
+  title: string;
+  category: string;
+  access_level: KnowledgeAccessLevel;
+  department_id: string | null;
+  allowed_roles: string[];
+  owner_employee_id: string | null;
+  status: KnowledgeDocumentStatus;
+  current_version: number;
+  current_version_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type KnowledgeDocumentVersion = {
+  id: string;
+  organization_id: string;
+  document_id: string;
+  version_number: number;
+  storage_path: string;
+  file_name: string;
+  file_size: number;
+  content_type: string;
+  uploaded_by: string | null;
   created_at: string;
 };
 
@@ -802,6 +833,53 @@ export type Database = {
         };
         Relationships: any[];
       };
+      knowledge_documents: {
+        Row: KnowledgeDocument & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          title: string;
+          category: string;
+          access_level: KnowledgeAccessLevel;
+          department_id?: string | null;
+          allowed_roles?: string[];
+          owner_employee_id?: string | null;
+          status?: KnowledgeDocumentStatus;
+          current_version?: number;
+          current_version_id?: string | null;
+          [key: string]: any;
+        };
+        Update: {
+          title?: string;
+          category?: string;
+          access_level?: KnowledgeAccessLevel;
+          status?: KnowledgeDocumentStatus;
+          current_version?: number;
+          current_version_id?: string | null;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
+      knowledge_document_versions: {
+        Row: KnowledgeDocumentVersion & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          document_id: string;
+          version_number: number;
+          storage_path: string;
+          file_name: string;
+          file_size: number;
+          content_type: string;
+          uploaded_by?: string | null;
+          [key: string]: any;
+        };
+        Update: {
+          file_name?: string;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
       hr_request_events: {
         Row: HrRequestEvent & { [key: string]: any };
         Insert: {
@@ -974,6 +1052,41 @@ export type Database = {
       };
       update_hr_request_status: {
         Args: { p_request_id: string; p_status: string; p_resolution_notes: string | null };
+        Returns: undefined;
+      };
+      create_knowledge_document: {
+        Args: {
+          p_title: string;
+          p_category: string;
+          p_access_level: string;
+          p_department_id: string | null;
+          p_allowed_roles: string[];
+        };
+        Returns: string;
+      };
+      add_knowledge_document_version: {
+        Args: {
+          p_document_id: string;
+          p_storage_path: string;
+          p_file_name: string;
+          p_file_size: number;
+          p_content_type: string;
+        };
+        Returns: string;
+      };
+      update_knowledge_document_access: {
+        Args: {
+          p_document_id: string;
+          p_title: string;
+          p_category: string;
+          p_access_level: string;
+          p_department_id: string | null;
+          p_allowed_roles: string[];
+        };
+        Returns: undefined;
+      };
+      archive_knowledge_document: {
+        Args: { p_document_id: string };
         Returns: undefined;
       };
     };
