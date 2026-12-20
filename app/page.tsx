@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { decideHomeSession, readEmploymentAccess } from "@/lib/auth/employment-access";
 import { getCurrentUser } from "@/lib/auth/server";
+import { createClient } from "@/lib/supabase/server";
 import { Button } from "@/components/ui/button";
 import { ArrowRight, ShieldCheck, Zap, Users, Sparkles } from "lucide-react";
 
@@ -8,7 +10,19 @@ export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const session = await getCurrentUser();
-  if (session && session.profile) {
+  const access = session
+    ? await readEmploymentAccess(createClient())
+    : { blocked: false, checkFailed: false };
+  const decision = decideHomeSession({
+    hasSession: Boolean(session),
+    hasProfile: Boolean(session?.profile),
+    blocked: access.blocked,
+    checkFailed: access.checkFailed,
+  });
+  if (decision.kind === "login") {
+    redirect(`/login?error=${decision.reason}`);
+  }
+  if (decision.kind === "dashboard") {
     redirect("/dashboard");
   }
 

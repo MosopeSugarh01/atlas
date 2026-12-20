@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Employee, Department } from "@/types/database.types";
 import { EmployeeDialog } from "./EmployeeDialog";
+import { ImportEmployeesDialog } from "./ImportEmployeesDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -108,10 +109,13 @@ export function EmployeeTable({
         </div>
 
         {canCreate && (
-          <Button onClick={handleOpenCreate} size="sm" className="font-medium">
-            <Plus className="mr-1.5 h-4 w-4" />
-            Add Employee
-          </Button>
+          <div className="flex items-center gap-2">
+            <ImportEmployeesDialog />
+            <Button onClick={handleOpenCreate} size="sm" className="font-medium">
+              <Plus className="mr-1.5 h-4 w-4" />
+              Add Employee
+            </Button>
+          </div>
         )}
       </div>
 
@@ -265,6 +269,7 @@ export function EmployeeTable({
 
       {/* Employee Create / Edit Dialog */}
       <EmployeeDialog
+        key={selectedEmp?.id ?? "new"}
         open={isDialogOpen}
         onOpenChange={setIsDialogOpen}
         employee={selectedEmp}

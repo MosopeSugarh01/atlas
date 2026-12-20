@@ -7,7 +7,7 @@ import { PERMISSIONS } from "@/types/permissions.types";
 import { ActionResult } from "@/types/auth.types";
 import { Organization } from "@/types/database.types";
 import { updateOrganizationSchema } from "../validations/organization.schema";
-import { sanitizeErrorMessage } from "@/lib/utils/error";
+import { rethrowIfRedirect, sanitizeErrorMessage } from "@/lib/utils/error";
 
 export async function updateOrganizationAction(
   rawData: unknown
@@ -69,6 +69,7 @@ export async function updateOrganizationAction(
       data: updatedOrg as Organization,
     };
   } catch (error) {
+    rethrowIfRedirect(error);
     console.error("[updateOrganizationAction fatal]:", error);
     return {
       success: false,

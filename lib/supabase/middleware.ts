@@ -1,6 +1,13 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { type NextRequest, NextResponse } from "next/server";
 import { Database } from "@/types/database.types";
+import { decideRequestGate, readEmploymentAccess } from "@/lib/auth/employment-access";
+
+type MutableCookie = {
+  name: string;
+  value: string;
+  options?: CookieOptions;
+};
 
 export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({
@@ -17,42 +24,14 @@ export async function updateSession(request: NextRequest) {
     supabaseAnonKey,
     {
       cookies: {
-        get(name: string) {
-          return request.cookies.get(name)?.value;
+        getAll() {
+          return request.cookies.getAll();
         },
-        set(name: string, value: string, options: CookieOptions) {
-          request.cookies.set({
-            name,
-            value,
-            ...options,
-          });
-          response = NextResponse.next({
-            request: {
-              headers: request.headers,
-            },
-          });
-          response.cookies.set({
-            name,
-            value,
-            ...options,
-          });
-        },
-        remove(name: string, options: CookieOptions) {
-          request.cookies.set({
-            name,
-            value: "",
-            ...options,
-          });
-          response = NextResponse.next({
-            request: {
-              headers: request.headers,
-            },
-          });
-          response.cookies.set({
-            name,
-            value: "",
-            ...options,
-          });
+        setAll(cookiesToSet: MutableCookie[]) {
+          // One response receives every cookie. Rebuilding the response inside
+          // a per-cookie setter drops every Set-Cookie except the last one,
+          // which is how a multi-chunk sign-out was losing cookies on redirect.
+          response = applyMiddlewareCookies(request, cookiesToSet);
         },
       },
     }
@@ -62,39 +41,81 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const isAuthRoute =
-    request.nextUrl.pathname.startsWith("/login") ||
-    request.nextUrl.pathname.startsWith("/signup") ||
-    request.nextUrl.pathname.startsWith("/forgot-password") ||
-    request.nextUrl.pathname.startsWith("/reset-password");
+  let hasUser = Boolean(user);
+  if (user) {
+    const access = await readEmploymentAccess(supabase);
+    if (access.blocked || access.checkFailed) {
+      // Global sign-out revokes refresh tokens and clears this response's
+      // cookies. It does not invalidate an access JWT that a client already
+      // copied; the restrictive RLS policies cover that window.
+      await supabase.auth.signOut({ scope: "global" });
+      hasUser = false;
+      const decision = decideRequestGate({
+        hasUser: true,
+        pathname: request.nextUrl.pathname,
+        blocked: access.blocked,
+        checkFailed: access.checkFailed,
+      });
+      if (decision.kind === "login") {
+        const url = request.nextUrl.clone();
+        url.pathname = "/login";
+        url.search = "";
+        if (decision.reason) url.searchParams.set("error", decision.reason);
+        return redirectWithSessionCookies(url, response);
+      }
+      return response;
+    }
+  }
 
-  const isDashboardRoute =
-    request.nextUrl.pathname.startsWith("/dashboard") ||
-    request.nextUrl.pathname.startsWith("/employees") ||
-    request.nextUrl.pathname.startsWith("/departments") ||
-    request.nextUrl.pathname.startsWith("/onboarding") ||
-    request.nextUrl.pathname.startsWith("/leave") ||
-    request.nextUrl.pathname.startsWith("/requests") ||
-    request.nextUrl.pathname.startsWith("/documents") ||
-    request.nextUrl.pathname.startsWith("/announcements") ||
-    request.nextUrl.pathname.startsWith("/analytics") ||
-    request.nextUrl.pathname.startsWith("/assistant") ||
-    request.nextUrl.pathname.startsWith("/settings");
+  const decision = decideRequestGate({
+    hasUser,
+    pathname: request.nextUrl.pathname,
+    blocked: false,
+    checkFailed: false,
+  });
 
-  // Protected route enforcement
-  if (isDashboardRoute && !user) {
+  if (decision.kind === "login") {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.searchParams.set("redirect", request.nextUrl.pathname);
-    return NextResponse.redirect(url);
+    return redirectWithSessionCookies(url, response);
   }
 
-  // Redirect authenticated user away from login/signup to dashboard
-  if (isAuthRoute && user) {
+  if (decision.kind === "dashboard") {
     const url = request.nextUrl.clone();
     url.pathname = "/dashboard";
-    return NextResponse.redirect(url);
+    return redirectWithSessionCookies(url, response);
   }
 
   return response;
+}
+
+export function applyMiddlewareCookies(request: NextRequest, cookiesToSet: MutableCookie[]) {
+  cookiesToSet.forEach(({ name, value }) => {
+    request.cookies.set(name, value);
+  });
+  // Copy into a standard Headers object. NextResponse.next rejects the request
+  // unless headers is a Headers instance, and a per-cookie rebuild used to drop
+  // every Set-Cookie except the last.
+  const headers = new Headers();
+  request.headers.forEach((value, key) => {
+    headers.set(key, value);
+  });
+  const response = NextResponse.next({
+    request: {
+      headers,
+    },
+  });
+  cookiesToSet.forEach(({ name, value, options }) => {
+    response.cookies.set(name, value, options);
+  });
+  return response;
+}
+
+export function redirectWithSessionCookies(url: URL, sessionResponse: NextResponse) {
+  const redirectResponse = NextResponse.redirect(url);
+  sessionResponse.cookies.getAll().forEach((cookie) => {
+    redirectResponse.cookies.set(cookie);
+  });
+  return redirectResponse;
 }

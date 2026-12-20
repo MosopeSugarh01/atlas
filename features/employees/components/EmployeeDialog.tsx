@@ -26,6 +26,22 @@ import {
 } from "@/components/ui/select";
 import { Loader2 } from "lucide-react";
 
+function initialFormState(employee?: Employee | null) {
+  return {
+    employee_number: employee?.employee_number || "",
+    first_name: employee?.first_name || "",
+    last_name: employee?.last_name || "",
+    email: employee?.email || "",
+    phone: employee?.phone || "",
+    job_title: employee?.job_title || "",
+    department_id: employee?.department_id || "none",
+    manager_id: employee?.manager_id || "none",
+    employment_type: (employee?.employment_type as EmploymentType) || "full_time",
+    employment_status: (employee?.employment_status as EmploymentStatus) || "active",
+    start_date: employee?.start_date || "",
+  };
+}
+
 interface EmployeeDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -44,41 +60,21 @@ export function EmployeeDialog({
   const [isPending, startTransition] = useTransition();
   const isEditing = !!employee;
 
-  const [formData, setFormData] = useState({
-    employee_number: employee?.employee_number || "",
-    first_name: employee?.first_name || "",
-    last_name: employee?.last_name || "",
-    email: employee?.email || "",
-    phone: employee?.phone || "",
-    job_title: employee?.job_title || "",
-    department_id: employee?.department_id || "none",
-    manager_id: employee?.manager_id || "none",
-    employment_type: (employee?.employment_type as EmploymentType) || "full_time",
-    employment_status: (employee?.employment_status as EmploymentStatus) || "active",
-    start_date: employee?.start_date || "",
-  });
+  const [formData, setFormData] = useState(() => initialFormState(employee));
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  const handleOpenChange = (newOpen: boolean) => {
-    if (newOpen) {
-      setFormData({
-        employee_number: employee?.employee_number || "",
-        first_name: employee?.first_name || "",
-        last_name: employee?.last_name || "",
-        email: employee?.email || "",
-        phone: employee?.phone || "",
-        job_title: employee?.job_title || "",
-        department_id: employee?.department_id || "none",
-        manager_id: employee?.manager_id || "none",
-        employment_type: (employee?.employment_type as EmploymentType) || "full_time",
-        employment_status: (employee?.employment_status as EmploymentStatus) || "active",
-        start_date: employee?.start_date || "",
-      });
+  // Radix only reports close events for a parent-controlled dialog, so the
+  // closed-to-open transition is the one chance to re-seed a dialog instance
+  // that the selected-employee key kept alive.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setFormData(initialFormState(employee));
       setFieldErrors({});
     }
-    onOpenChange(newOpen);
-  };
+  }
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -128,7 +124,7 @@ export function EmployeeDialog({
   );
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[620px] max-h-[90vh] overflow-y-auto">
         <form onSubmit={handleSubmit} className="space-y-4">
           <DialogHeader>
