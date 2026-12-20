@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Employee, Department } from "@/types/database.types";
 import { EmployeeDialog } from "./EmployeeDialog";
 import { ImportEmployeesDialog } from "./ImportEmployeesDialog";
+import { InviteEmployeeButton } from "./InviteEmployeeButton";
+import type { InvitationControl } from "../invitations/invitation-controls";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -33,6 +35,8 @@ export interface EmployeeWithRelations extends Employee {
     last_name: string;
     email: string;
   } | null;
+  /** Decided on the server. Absent means no invitation control is offered. */
+  invitationControl?: InvitationControl;
 }
 
 interface EmployeeTableProps {
@@ -40,6 +44,7 @@ interface EmployeeTableProps {
   departments: Department[];
   canCreate: boolean;
   canEdit: boolean;
+  canInvite?: boolean;
 }
 
 export function EmployeeTable({
@@ -47,7 +52,9 @@ export function EmployeeTable({
   departments,
   canCreate,
   canEdit,
+  canInvite = false,
 }: EmployeeTableProps) {
+  const showActions = canEdit || canInvite;
   const [selectedEmp, setSelectedEmp] = useState<Employee | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -181,7 +188,11 @@ export function EmployeeTable({
                 <TableHead>Reporting Manager</TableHead>
                 <TableHead>Type</TableHead>
                 <TableHead>Status</TableHead>
-                {canEdit && <TableHead className="text-right w-[80px]">Action</TableHead>}
+                {showActions && (
+                  <TableHead className={canInvite ? "text-right w-[170px]" : "text-right w-[80px]"}>
+                    Action
+                  </TableHead>
+                )}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -247,17 +258,31 @@ export function EmployeeTable({
                     </Badge>
                   </TableCell>
 
-                  {canEdit && (
+                  {showActions && (
                     <TableCell className="text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleOpenEdit(emp)}
-                        className="h-8 w-8 p-0"
-                      >
-                        <Edit2 className="h-3.5 w-3.5" />
-                        <span className="sr-only">Edit</span>
-                      </Button>
+                      <div className="flex items-center justify-end gap-1">
+                        {canInvite &&
+                          (emp.invitationControl === "invite" ||
+                            emp.invitationControl === "resend") && (
+                            <InviteEmployeeButton
+                              employeeId={emp.id}
+                              employeeName={`${emp.first_name} ${emp.last_name}`.trim()}
+                              email={emp.email}
+                              mode={emp.invitationControl}
+                            />
+                          )}
+                        {canEdit && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleOpenEdit(emp)}
+                            className="h-8 w-8 p-0"
+                          >
+                            <Edit2 className="h-3.5 w-3.5" />
+                            <span className="sr-only">Edit</span>
+                          </Button>
+                        )}
+                      </div>
                     </TableCell>
                   )}
                 </TableRow>
