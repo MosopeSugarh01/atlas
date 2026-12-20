@@ -33,6 +33,11 @@ export type HrRequestStatus = "pending" | "in_review" | "processing" | "complete
 export type HrRequestEventAction = "submitted" | "assigned" | "status_changed" | "attachment_added";
 export type KnowledgeDocumentStatus = "active" | "archived";
 export type KnowledgeAccessLevel = "organization" | "department" | "role" | "hr";
+export type AnnouncementAudience = "organization" | "department" | "role";
+export type AnnouncementStatus = "draft" | "scheduled" | "published" | "archived";
+export type AnnouncementPriority = "normal" | "critical";
+export type NotificationType = "announcement" | "leave" | "hr_request" | "onboarding";
+export type NotificationEmailStatus = "pending" | "sent" | "skipped" | "failed";
 
 export type RoleType = "organization_admin" | "hr_admin" | "manager" | "employee";
 
@@ -235,6 +240,46 @@ export type KnowledgeDocumentVersion = {
   content_type: string;
   uploaded_by: string | null;
   created_at: string;
+};
+
+export type Announcement = {
+  id: string;
+  organization_id: string;
+  title: string;
+  body: string;
+  audience_type: AnnouncementAudience;
+  department_id: string | null;
+  allowed_roles: string[];
+  status: AnnouncementStatus;
+  priority: AnnouncementPriority;
+  publish_at: string | null;
+  published_at: string | null;
+  expires_at: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type Notification = {
+  id: string;
+  organization_id: string;
+  recipient_profile_id: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  href: string | null;
+  priority: AnnouncementPriority;
+  read_at: string | null;
+  email_status: NotificationEmailStatus;
+  created_at: string;
+};
+
+export type NotificationPreference = {
+  profile_id: string;
+  organization_id: string;
+  in_app: boolean;
+  email: boolean;
+  updated_at: string;
 };
 
 export type Role = {
@@ -880,6 +925,70 @@ export type Database = {
         };
         Relationships: any[];
       };
+      announcements: {
+        Row: Announcement & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          title: string;
+          body: string;
+          audience_type: AnnouncementAudience;
+          department_id?: string | null;
+          allowed_roles?: string[];
+          status?: AnnouncementStatus;
+          priority?: AnnouncementPriority;
+          publish_at?: string | null;
+          published_at?: string | null;
+          expires_at?: string | null;
+          created_by?: string | null;
+          [key: string]: any;
+        };
+        Update: {
+          title?: string;
+          body?: string;
+          status?: AnnouncementStatus;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
+      notifications: {
+        Row: Notification & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          recipient_profile_id: string;
+          type: NotificationType;
+          title: string;
+          body: string;
+          href?: string | null;
+          priority?: AnnouncementPriority;
+          read_at?: string | null;
+          email_status?: NotificationEmailStatus;
+          [key: string]: any;
+        };
+        Update: {
+          read_at?: string | null;
+          email_status?: NotificationEmailStatus;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
+      notification_preferences: {
+        Row: NotificationPreference & { [key: string]: any };
+        Insert: {
+          profile_id: string;
+          organization_id: string;
+          in_app?: boolean;
+          email?: boolean;
+          [key: string]: any;
+        };
+        Update: {
+          in_app?: boolean;
+          email?: boolean;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
       hr_request_events: {
         Row: HrRequestEvent & { [key: string]: any };
         Insert: {
@@ -1087,6 +1196,43 @@ export type Database = {
       };
       archive_knowledge_document: {
         Args: { p_document_id: string };
+        Returns: undefined;
+      };
+      save_announcement: {
+        Args: {
+          p_announcement_id: string | null;
+          p_title: string;
+          p_body: string;
+          p_audience_type: string;
+          p_department_id: string | null;
+          p_allowed_roles: string[];
+          p_priority: string;
+          p_expires_at: string | null;
+        };
+        Returns: string;
+      };
+      publish_announcement: {
+        Args: { p_announcement_id: string; p_publish_at: string | null };
+        Returns: string;
+      };
+      archive_announcement: {
+        Args: { p_announcement_id: string };
+        Returns: undefined;
+      };
+      publish_due_announcements: {
+        Args: Record<PropertyKey, never>;
+        Returns: number;
+      };
+      mark_notification_read: {
+        Args: { p_notification_id: string };
+        Returns: undefined;
+      };
+      mark_all_notifications_read: {
+        Args: Record<PropertyKey, never>;
+        Returns: undefined;
+      };
+      save_notification_preferences: {
+        Args: { p_in_app: boolean; p_email: boolean };
         Returns: undefined;
       };
     };

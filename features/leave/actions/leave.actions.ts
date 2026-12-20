@@ -6,6 +6,7 @@ import { requirePermission } from "@/lib/auth/server";
 import { PERMISSIONS } from "@/types/permissions.types";
 import { ActionResult } from "@/types/auth.types";
 import { rethrowIfRedirect, sanitizeErrorMessage } from "@/lib/utils/error";
+import { deliverPendingNotificationEmails } from "@/features/notifications/email";
 import {
   holidayIdSchema,
   leaveRequestIdSchema,
@@ -198,6 +199,7 @@ export async function submitLeaveRequestAction(rawData: unknown): Promise<Action
       return { success: false, message: leaveErrorMessage(error, "The leave request could not be submitted.") };
     }
 
+    await deliverPendingNotificationEmails();
     refreshLeave();
     return { success: true, data: { id: data as string }, message: "Leave request submitted." };
   } catch (error) {
@@ -222,6 +224,7 @@ export async function cancelLeaveRequestAction(rawData: unknown): Promise<Action
       return { success: false, message: leaveErrorMessage(error, "The leave request could not be cancelled.") };
     }
 
+    await deliverPendingNotificationEmails();
     refreshLeave();
     return { success: true, message: "Leave request cancelled." };
   } catch (error) {
@@ -255,6 +258,7 @@ export async function reviewLeaveRequestAction(rawData: unknown): Promise<Action
       return { success: false, message: leaveErrorMessage(error, "The leave decision could not be saved.") };
     }
 
+    await deliverPendingNotificationEmails();
     refreshLeave();
     return {
       success: true,
