@@ -2,7 +2,9 @@
 -- A direct profile update still cannot change the caller's own status, role,
 -- or organization. The function checks the signed-in user, requires status
 -- invited, and requires an employee row in that same organization that is
--- not suspended or offboarded. It changes only profiles.status.
+-- not suspended or offboarded. It changes profiles.status.
+-- 20260109000000_activation_sets_employment_active.sql also moves an
+-- invited employee to employment_status active.
 --
 -- The trigger exception is limited to that function. The function is
 -- SECURITY DEFINER, so current_user during its update is the function owner.
