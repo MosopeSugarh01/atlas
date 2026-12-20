@@ -18,9 +18,13 @@ export default async function HomePage() {
     hasProfile: Boolean(session?.profile),
     blocked: access.blocked,
     checkFailed: access.checkFailed,
+    activation: session?.profile?.status === "invited" ? "invited" : "allowed",
   });
   if (decision.kind === "login") {
     redirect(`/login?error=${decision.reason}`);
+  }
+  if (decision.kind === "activate") {
+    redirect("/activate-account");
   }
   if (decision.kind === "dashboard") {
     redirect("/dashboard");
