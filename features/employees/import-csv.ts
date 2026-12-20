@@ -58,6 +58,7 @@ export type EmployeeImportPreview = {
 };
 
 export type EmployeeImportInsert = {
+  id: string;
   organization_id: string;
   user_id: null;
   employee_number: string;
@@ -192,7 +193,8 @@ export function parseEmployeeCsv(text: string): ParsedEmployeeCsv {
 
   const headerCells = records[headerIndex].map((cell, index) => {
     const value = `${cell ?? ""}`;
-    return index === 0 ? value.replace(/^\uFEFF/, "") : value;
+    const withoutBom = index === 0 ? value.replace(/^\uFEFF/, "") : value;
+    return withoutBom.trim();
   });
 
   const headerError = validateHeaders(headerCells);
@@ -252,7 +254,26 @@ export function validateEmployeeImport(
     lookup.departments,
     lookup.sessionOrganizationId
   );
-  const managers = indexManagers(lookup.employees, lookup.sessionOrganizationId);
+  // Pre-assign ids so a manager named in this same file can be referenced
+  // before any row is inserted. PostgreSQL accepts those references in one
+  // multi-row INSERT, including when the report appears before the manager.
+  const rowIds = new Map<ParsedEmployeeImportRow, string>();
+  const fileEmployees: ImportEmployeeRecord[] = rows.map((row) => {
+    const id = crypto.randomUUID();
+    rowIds.set(row, id);
+    return {
+      id,
+      organizationId: lookup.sessionOrganizationId,
+      firstName: row.cells.first_name,
+      lastName: row.cells.last_name,
+      email: row.cells.email,
+      employeeNumber: row.cells.employee_number.trim() || null,
+    };
+  });
+  const managers = indexManagers(
+    [...lookup.employees, ...fileEmployees],
+    lookup.sessionOrganizationId
+  );
   const existingNumbers = new Set<string>();
   const existingEmails = new Set<string>();
 
@@ -353,7 +374,18 @@ export function validateEmployeeImport(
       continue;
     }
 
+    const rowId = rowIds.get(row);
+    if (!rowId) {
+      errors.push({
+        rowNumber: row.rowNumber,
+        field: "row",
+        message: "The import row could not be prepared.",
+      });
+      continue;
+    }
+
     validInserts.push({
+      id: rowId,
       organization_id: lookup.sessionOrganizationId,
       user_id: null,
       employee_number: parsed.data.employee_number,
