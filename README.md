@@ -145,6 +145,9 @@ Phase 6 stores company documents, version history, and access policies. Apply `s
 ### Communication
 Phase 8 stores announcements, the in-app notification log, and notification preferences. Apply `supabase/migrations/20260114000000_phase8_communication.sql` before using Announcements or Notifications. HR can draft, target, schedule, publish, and archive announcements. Employees see relevant published announcements on the dashboard. Workflow events write a persistent notification log. Set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` to send transactional email; in-app notifications still work without them. Critical broadcasts create an immediate in-app alert.
 
+### Analytics and audit
+Phase 9 adds operational analytics, role dashboards with live counts, and an append-only audit log. Apply `supabase/migrations/20260115000000_phase9_analytics_audit.sql` before using Analytics or Audit Logs. HR and organization admins see organization-wide metrics. Managers see the same reports scoped to their direct team. Organization admins can review administrative updates, profile edits, leave approvals, and role changes.
+
 ### 4. Start Development Server
 ```bash
 npm run dev

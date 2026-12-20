@@ -117,7 +117,14 @@ export const NAVIGATION_CONFIG: NavGroup[] = [
         href: "/dashboard/analytics",
         iconName: "BarChart3",
         requiredPermission: PERMISSIONS.ANALYTICS_VIEW,
-        allowedRoles: ["hr_admin", "organization_admin"],
+        allowedRoles: ["manager", "hr_admin", "organization_admin"],
+      },
+      {
+        title: "Audit Logs",
+        href: "/dashboard/audit",
+        iconName: "Shield",
+        requiredPermission: PERMISSIONS.ORGANIZATION_MANAGE,
+        allowedRoles: ["organization_admin"],
       },
       {
         title: "AI Assistant",

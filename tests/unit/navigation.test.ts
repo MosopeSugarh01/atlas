@@ -34,6 +34,8 @@ describe("Role-Aware Navigation Filtering", () => {
 
     expect(allTitles).toContain("My Team");
     expect(allTitles).toContain("Leave");
+    expect(allTitles).toContain("Analytics");
+    expect(allTitles).not.toContain("Audit Logs");
     expect(allTitles).not.toContain("Organization Settings");
     expect(allTitles).not.toContain("Departments");
     // Phase 2: managers do not hold employees.view and must not see the org directory.
@@ -49,6 +51,7 @@ describe("Role-Aware Navigation Filtering", () => {
     expect(allTitles).toContain("Employees Directory");
     expect(allTitles).toContain("Departments");
     expect(allTitles).toContain("Analytics");
+    expect(allTitles).toContain("Audit Logs");
     expect(allTitles).toContain("Organization Settings");
   });
 });

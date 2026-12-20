@@ -68,7 +68,8 @@ WHERE key IN (
     'requests.view',
     'requests.create',
     'documents.view',
-    'announcements.view'
+    'announcements.view',
+    'analytics.view'
 )
 ON CONFLICT DO NOTHING;
 
