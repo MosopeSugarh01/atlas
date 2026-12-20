@@ -95,6 +95,7 @@ describe("CSV employee import", () => {
     expect(shouldCommitEmployeeImport(result)).toBe(true);
     expect(result.insertRows).toEqual([
       {
+        id: expect.any(String),
         organization_id: SESSION_ORG,
         user_id: null,
         employee_number: "EMP001",
@@ -157,6 +158,32 @@ describe("CSV employee import", () => {
         expect(result.message).toContain(`Unknown columns: ${header}.`);
       }
     }
+  });
+
+  it("accepts headers with surrounding spaces", () => {
+    const headers = HEADERS.map((header) => ` ${header} `);
+    const result = importCsv(
+      buildCsv(
+        [
+          cells(HEADERS, {
+            employee_number: "EMP001",
+            first_name: "John",
+            last_name: "Doe",
+            email: "john@example.com",
+            department: "Finance",
+            manager: "Jane Smith",
+          }),
+        ],
+        headers
+      )
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    expect(result.errors).toEqual([]);
+    expect(result.insertRows).toHaveLength(1);
   });
 
   it("rejects an unknown header", () => {
@@ -373,6 +400,73 @@ describe("CSV employee import", () => {
     expect(result.insertRows).toEqual([]);
   });
 
+  it("resolves a manager named in the same file", () => {
+    const result = importCsv(
+      buildCsv([
+        row({
+          employee_number: "EMP002",
+          first_name: "John",
+          last_name: "Doe",
+          email: "john@example.com",
+          manager: "Jane Smith",
+        }),
+        row({
+          employee_number: "EMP010",
+          first_name: "Jane",
+          last_name: "Smith",
+          email: "jane.smith@example.com",
+          manager: "",
+        }),
+      ]),
+      { employees: [] }
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    expect(result.errors).toEqual([]);
+    expect(result.insertRows).toHaveLength(2);
+    const jane = result.insertRows.find((inserted) => inserted.email === "jane.smith@example.com");
+    const john = result.insertRows.find((inserted) => inserted.email === "john@example.com");
+    expect(jane?.id).toEqual(expect.any(String));
+    expect(john?.manager_id).toBe(jane?.id);
+    expect(jane?.manager_id).toBeNull();
+  });
+
+  it("rejects a same-file manager name that also matches an existing employee", () => {
+    const result = importCsv(
+      buildCsv([
+        row({
+          employee_number: "EMP002",
+          manager: "Jane Smith",
+        }),
+        row({
+          employee_number: "EMP010",
+          first_name: "Jane",
+          last_name: "Smith",
+          email: "jane.other@example.com",
+          manager: "",
+        }),
+      ])
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    expect(result.errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          rowNumber: 2,
+          field: "manager",
+          message: 'More than one employee matches "Jane Smith".',
+        }),
+      ])
+    );
+    expect(result.insertRows).toEqual([]);
+  });
+
   it("rejects an unknown manager", () => {
     const result = importCsv(buildCsv([row({ manager: "Alex Stone" })]));
 
@@ -576,6 +670,7 @@ describe("CSV employee import", () => {
     expect(inserted).toHaveLength(1);
     expect(inserted[0]).toHaveLength(1);
     expect(inserted[0][0].user_id).toBeNull();
+    expect(inserted[0][0].id).toEqual(expect.any(String));
     expect(Object.keys(inserted[0][0]).sort()).toEqual(
       [
         "department_id",
@@ -584,6 +679,7 @@ describe("CSV employee import", () => {
         "employment_status",
         "employment_type",
         "first_name",
+        "id",
         "job_title",
         "last_name",
         "manager_id",
@@ -593,6 +689,49 @@ describe("CSV employee import", () => {
         "user_id",
       ].sort()
     );
+  });
+
+  it("commits same-file manager links in one insert", async () => {
+    authorize();
+    const queries = installClient({
+      departments: sessionRecords().departments,
+      employees: [],
+    });
+    const formData = new FormData();
+    formData.set(
+      "file",
+      csvFile(
+        buildCsv([
+          row({
+            employee_number: "EMP002",
+            first_name: "John",
+            last_name: "Doe",
+            email: "john@example.com",
+            manager: "Jane Smith",
+          }),
+          row({
+            employee_number: "EMP010",
+            first_name: "Jane",
+            last_name: "Smith",
+            email: "jane.smith@example.com",
+            manager: "",
+          }),
+        ])
+      )
+    );
+
+    const committed = await commitEmployeeImportAction(formData);
+    expect(committed.success).toBe(true);
+    expect(committed.data?.importedCount).toBe(2);
+
+    const inserted = insertedPayloads(queries);
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0]).toHaveLength(2);
+    const jane = inserted[0].find((employee) => employee.email === "jane.smith@example.com");
+    const john = inserted[0].find((employee) => employee.email === "john@example.com");
+    expect(jane?.id).toEqual(expect.any(String));
+    expect(john?.manager_id).toBe(jane?.id);
+    expect(jane?.manager_id).toBeNull();
   });
 
   it("takes organization_id from the session", async () => {
