@@ -16,6 +16,7 @@ import {
   BarChart3,
   Bot,
   Settings,
+  Shield,
   LucideIcon,
 } from "lucide-react";
 import { NavGroup, NavItem } from "@/types/navigation.types";
@@ -37,6 +38,7 @@ const ICON_MAP: Record<string, LucideIcon> = {
   BarChart3,
   Bot,
   Settings,
+  Shield,
 };
 
 interface SidebarNavProps {

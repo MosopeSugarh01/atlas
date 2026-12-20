@@ -226,6 +226,14 @@ export default async function DashboardPage() {
       organization?.id,
       pendingLeave.map((request) => request.employee_id)
     );
+    const team = organization && managerEmployeeId
+      ? await loadDirectReports(organization.id, managerEmployeeId)
+      : [];
+    const teamOnLeave = organization
+      ? await countTeamMembersOnLeave(organization.id, team.map((member) => member.id))
+      : 0;
+    const availability = team.length === 0 ? 100 : Math.round(((team.length - teamOnLeave) / team.length) * 100);
+    const announcements = organization ? await loadDashboardAnnouncements() : [];
     return (
       <div className="space-y-6">
         <div>
@@ -240,7 +248,7 @@ export default async function DashboardPage() {
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard
             title="Team Size"
-            value="6 Members"
+            value={`${team.length} Member${team.length === 1 ? "" : "s"}`}
             description="Direct reports in your team"
             icon={Users}
           />
@@ -252,8 +260,8 @@ export default async function DashboardPage() {
           />
           <StatCard
             title="Team Availability"
-            value="100%"
-            description="All team members active today"
+            value={`${availability}%`}
+            description={teamOnLeave > 0 ? `${teamOnLeave} on leave today` : "All team members available today"}
             icon={CheckCircle2}
           />
           <StatCard
@@ -301,21 +309,51 @@ export default async function DashboardPage() {
               <CardDescription>Direct reports overview and status</CardDescription>
             </CardHeader>
             <CardContent className="space-y-2.5">
-              <div className="flex items-center justify-between text-xs py-1.5 border-b">
-                <span className="font-medium text-foreground">Chidi Anozie</span>
-                <Badge variant="success">Active</Badge>
-              </div>
-              <div className="flex items-center justify-between text-xs py-1.5 border-b">
-                <span className="font-medium text-foreground">Fatima Bello</span>
-                <Badge variant="success">Active</Badge>
-              </div>
-              <div className="flex items-center justify-between text-xs py-1.5">
-                <span className="font-medium text-foreground">Emeka Okafor</span>
-                <Badge variant="info">Onboarding</Badge>
-              </div>
+              {team.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No direct reports yet.</p>
+              ) : (
+                team.map((member, index) => (
+                  <div
+                    key={member.id}
+                    className={cn(
+                      "flex items-center justify-between text-xs py-1.5",
+                      index < team.length - 1 && "border-b"
+                    )}
+                  >
+                    <span className="font-medium text-foreground">
+                      {formatFullName(member.first_name, member.last_name)}
+                    </span>
+                    <Badge variant={member.employment_status === "onboarding" ? "info" : "success"}>
+                      {member.employment_status}
+                    </Badge>
+                  </div>
+                ))
+              )}
             </CardContent>
           </Card>
         </div>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base flex items-center space-x-2">
+              <Megaphone className="h-4 w-4 text-primary" />
+              <span>Announcements</span>
+            </CardTitle>
+            <CardDescription>Latest company updates and broadcasts</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {announcements.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No announcements for you yet.</p>
+            ) : (
+              announcements.slice(0, 3).map((announcement: Announcement) => (
+                <div key={announcement.id} className="rounded-lg border bg-muted/20 p-4">
+                  <h4 className="text-sm font-semibold text-foreground">{announcement.title}</h4>
+                  <p className="mt-1 text-xs text-muted-foreground">{announcement.body}</p>
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
       </div>
     );
   }
@@ -332,6 +370,8 @@ export default async function DashboardPage() {
       organization?.id,
       hrQueue.map((request) => request.requester_id)
     );
+    const employeeCount = organization ? await countOrganizationEmployees(organization.id) : 0;
+    const announcements = organization ? await loadDashboardAnnouncements() : [];
     return (
       <div className="space-y-6">
         <div>
@@ -346,8 +386,8 @@ export default async function DashboardPage() {
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard
             title="Total Employees"
-            value="48"
-            description="Active workforce headcount"
+            value={String(employeeCount)}
+            description="Workforce headcount"
             icon={Users}
           />
           <StatCard
@@ -426,6 +466,28 @@ export default async function DashboardPage() {
             </CardContent>
           </Card>
         </div>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base flex items-center space-x-2">
+              <Megaphone className="h-4 w-4 text-primary" />
+              <span>Announcements</span>
+            </CardTitle>
+            <CardDescription>Latest company updates and broadcasts</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {announcements.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No announcements yet.</p>
+            ) : (
+              announcements.slice(0, 3).map((announcement: Announcement) => (
+                <div key={announcement.id} className="rounded-lg border bg-muted/20 p-4">
+                  <h4 className="text-sm font-semibold text-foreground">{announcement.title}</h4>
+                  <p className="mt-1 text-xs text-muted-foreground">{announcement.body}</p>
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
       </div>
     );
   }
@@ -434,6 +496,11 @@ export default async function DashboardPage() {
   const overview = organization
     ? await loadOrganizationOverview(organization.id)
     : null;
+  const openOnboarding = organization ? await countOpenOnboarding(organization.id) : 0;
+  const onLeave = organization ? await countEmployeesOnLeave(organization.id) : 0;
+  const pendingLeave = organization ? await loadPendingLeaveApprovals(organization.id) : [];
+  const openHrRequests = organization ? await countOpenHrRequests(organization.id) : 0;
+  const announcements = organization ? await loadDashboardAnnouncements() : [];
 
   return (
     <div className="space-y-6">
@@ -522,39 +589,101 @@ export default async function DashboardPage() {
           </CardContent>
         </Card>
 
-        {/* HR Activity & Security Foundation */}
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">System Foundation & Governance</CardTitle>
-            <CardDescription>Row-Level Security & RBAC Configuration</CardDescription>
+            <CardTitle className="text-base">Action items</CardTitle>
+            <CardDescription>Leave, HR requests, onboarding, and people on leave</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="rounded-lg border p-3 bg-muted/20 flex items-center justify-between">
               <div>
-                <p className="text-xs font-semibold text-foreground">PostgreSQL Multi-Tenant RLS</p>
-                <p className="text-[11px] text-muted-foreground">Tenant isolation active</p>
+                <p className="text-xs font-semibold text-foreground">Pending leave approvals</p>
+                <p className="text-[11px] text-muted-foreground">{pendingLeave.length} waiting</p>
               </div>
-              <Badge variant="success">Enforced</Badge>
+              <Button asChild size="sm" variant="outline" className="h-7 text-xs">
+                <Link href="/dashboard/leave">Review</Link>
+              </Button>
             </div>
             <div className="rounded-lg border p-3 bg-muted/20 flex items-center justify-between">
               <div>
-                <p className="text-xs font-semibold text-foreground">Server-Side Authorization</p>
-                <p className="text-[11px] text-muted-foreground">4 core system roles active</p>
+                <p className="text-xs font-semibold text-foreground">Open HR requests</p>
+                <p className="text-[11px] text-muted-foreground">{openHrRequests} in the queue</p>
               </div>
-              <Badge variant="success">Active</Badge>
+              <Button asChild size="sm" variant="outline" className="h-7 text-xs">
+                <Link href="/dashboard/requests">Open</Link>
+              </Button>
             </div>
             <div className="rounded-lg border p-3 bg-muted/20 flex items-center justify-between">
               <div>
-                <p className="text-xs font-semibold text-foreground">Organization Admin Access</p>
-                <p className="text-[11px] text-muted-foreground">{fullName}</p>
+                <p className="text-xs font-semibold text-foreground">Onboarding and leave today</p>
+                <p className="text-[11px] text-muted-foreground">
+                  {openOnboarding} onboarding · {onLeave} on leave
+                </p>
               </div>
-              <Badge variant="info">Owner</Badge>
+              <Badge variant="info">{fullName}</Badge>
             </div>
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base flex items-center space-x-2">
+            <Megaphone className="h-4 w-4 text-primary" />
+            <span>Announcements</span>
+          </CardTitle>
+          <CardDescription>Latest company updates and broadcasts</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {announcements.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No announcements yet.</p>
+          ) : (
+            announcements.slice(0, 3).map((announcement: Announcement) => (
+              <div key={announcement.id} className="rounded-lg border bg-muted/20 p-4">
+                <h4 className="text-sm font-semibold text-foreground">{announcement.title}</h4>
+                <p className="mt-1 text-xs text-muted-foreground">{announcement.body}</p>
+              </div>
+            ))
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
+}
+
+async function loadDirectReports(organizationId: string, managerEmployeeId: string) {
+  const supabase = createClient();
+  const { data } = await supabase
+    .from("employees")
+    .select("id, first_name, last_name, employment_status")
+    .eq("organization_id", organizationId)
+    .eq("manager_id", managerEmployeeId)
+    .order("first_name", { ascending: true });
+  return (data as Pick<Employee, "id" | "first_name" | "last_name" | "employment_status">[] | null) ?? [];
+}
+
+async function countTeamMembersOnLeave(organizationId: string, employeeIds: string[]) {
+  if (employeeIds.length === 0) return 0;
+  const supabase = createClient();
+  const today = new Date().toISOString().slice(0, 10);
+  const { data } = await supabase
+    .from("leave_requests")
+    .select("employee_id")
+    .eq("organization_id", organizationId)
+    .eq("status", "approved")
+    .in("employee_id", employeeIds)
+    .lte("start_date", today)
+    .gte("end_date", today);
+  return new Set(((data as { employee_id: string }[] | null) ?? []).map((row) => row.employee_id)).size;
+}
+
+async function countOrganizationEmployees(organizationId: string) {
+  const supabase = createClient();
+  const { count } = await supabase
+    .from("employees")
+    .select("id", { count: "exact", head: true })
+    .eq("organization_id", organizationId);
+  return count ?? 0;
 }
 
 async function loadLeaveEmployeeNames(organizationId: string | undefined, employeeIds: string[]) {

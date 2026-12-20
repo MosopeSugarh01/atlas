@@ -282,6 +282,16 @@ export type NotificationPreference = {
   updated_at: string;
 };
 
+export type AuditLog = {
+  id: string;
+  organization_id: string;
+  actor_id: string | null;
+  action: string;
+  resource_target: string;
+  metadata_json: Json;
+  created_at: string;
+};
+
 export type Role = {
   id: string;
   organization_id: string | null;
@@ -989,6 +999,23 @@ export type Database = {
         };
         Relationships: any[];
       };
+      audit_logs: {
+        Row: AuditLog & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          actor_id?: string | null;
+          action: string;
+          resource_target: string;
+          metadata_json?: Json;
+          [key: string]: any;
+        };
+        Update: {
+          action?: string;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
       hr_request_events: {
         Row: HrRequestEvent & { [key: string]: any };
         Insert: {
@@ -1234,6 +1261,10 @@ export type Database = {
       save_notification_preferences: {
         Args: { p_in_app: boolean; p_email: boolean };
         Returns: undefined;
+      };
+      load_analytics_snapshot: {
+        Args: Record<PropertyKey, never>;
+        Returns: Json;
       };
     };
     Enums: {

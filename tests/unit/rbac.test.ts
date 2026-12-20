@@ -38,6 +38,7 @@ describe("RBAC Permission Engine", () => {
     expect(permissions).not.toContain(PERMISSIONS.EMPLOYEES_CREATE);
     expect(permissions).not.toContain(PERMISSIONS.EMPLOYEES_UPDATE);
     expect(permissions).not.toContain(PERMISSIONS.ORGANIZATION_MANAGE);
+    expect(permissions).toContain(PERMISSIONS.ANALYTICS_VIEW);
   });
 
   it("should grant basic self-service permissions to employee", () => {
