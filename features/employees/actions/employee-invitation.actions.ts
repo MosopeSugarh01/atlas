@@ -46,7 +46,14 @@ const ACCOUNT_EXISTS =
  * - createUser posts to /admin/users, does not send email, and rejects an
  *   address that already exists. email_confirm stays false.
  * - deleteUser hard-deletes unless the second argument is true.
+ * - signInWithOtp posts to /otp. With shouldCreateUser false it never creates a
+ *   user. For a confirmed user it sends the magic link email.
  * The invite email is sent only after provision_employee_invitation commits.
+ * A resend for an employee who opened an earlier link but did not finish
+ * activation goes out as a sign-in link, because /invite rejects a confirmed
+ * address. Nothing is sent once profiles.status has left invited.
+ * Both emails must link to /auth/confirm with the token hash; see
+ * supabase/templates. The redirectTo value is not used by those templates.
  * Deletion is allowed only for an Auth user created by this request when that
  * provisioning transaction has not committed. A later email or cache failure
  * never deletes the provisioned account.
@@ -121,7 +128,10 @@ export async function inviteEmployeeAction(raw: unknown): Promise<ActionResult> 
     });
 
     if (plan.action === "resend") {
-      const delivered = await deliverInvitation(admin, email, redirectTo);
+      const delivered =
+        plan.delivery === "sign-in-link"
+          ? await deliverSignInLink(admin, email, redirectTo)
+          : await deliverInvitation(admin, email, redirectTo);
       if (!delivered) return { success: false, message: EMAIL_FAILED };
       revalidatePath("/dashboard/employees");
       return { success: true, message: "Employee invitation sent." };
@@ -212,6 +222,20 @@ async function deliverInvitation(admin: AdminClient, email: string, redirectTo: 
   const { error } = await admin.auth.admin.inviteUserByEmail(email, { redirectTo });
   if (error) {
     console.error("[inviteEmployeeAction] invitation email was not sent", {
+      code: error.code ?? error.status ?? null,
+    });
+    return false;
+  }
+  return true;
+}
+
+async function deliverSignInLink(admin: AdminClient, email: string, redirectTo: string): Promise<boolean> {
+  const { error } = await admin.auth.signInWithOtp({
+    email,
+    options: { shouldCreateUser: false, emailRedirectTo: redirectTo },
+  });
+  if (error) {
+    console.error("[inviteEmployeeAction] sign-in link email was not sent", {
       code: error.code ?? error.status ?? null,
     });
     return false;

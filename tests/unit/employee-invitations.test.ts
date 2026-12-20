@@ -88,7 +88,93 @@ describe("employee invitation provisioning plan", () => {
       authUser,
       profile: { id: authUser.id, organization_id: organizationId, status: "invited" },
       linkedEmployeeId: employee.id,
-    })).toEqual({ action: "resend" });
+    })).toEqual({ action: "resend", delivery: "invitation" });
+  });
+
+  describe("after the employee opened a link and the address is confirmed", () => {
+    const confirmed = { ...authUser, email_confirmed_at: "2026-01-01T00:00:00Z" };
+    const linked = { ...employee, user_id: authUser.id, employment_status: "invited" };
+    const invitedProfile = { id: authUser.id, organization_id: organizationId, status: "invited" };
+
+    it("sends a sign-in link while the profile is still invited", () => {
+      expect(planEmployeeInvitation({
+        organizationId,
+        employee: linked,
+        authUser: confirmed,
+        profile: invitedProfile,
+        linkedEmployeeId: employee.id,
+      })).toEqual({ action: "resend", delivery: "sign-in-link" });
+    });
+
+    it.each(["active", "suspended", "archived"])("sends nothing once the profile is %s", (status) => {
+      expect(planEmployeeInvitation({
+        organizationId,
+        employee: linked,
+        authUser: confirmed,
+        profile: { ...invitedProfile, status },
+        linkedEmployeeId: employee.id,
+      })).toEqual({ action: "refuse", reason: "already-active" });
+    });
+
+    it.each(["suspended", "offboarded"])("sends nothing to a %s employee", (employment_status) => {
+      expect(planEmployeeInvitation({
+        organizationId,
+        employee: { ...linked, employment_status },
+        authUser: confirmed,
+        profile: invitedProfile,
+        linkedEmployeeId: employee.id,
+      })).toEqual({ action: "refuse", reason: "inactive-employee" });
+    });
+
+    it("sends nothing when the profile belongs to another organization", () => {
+      expect(planEmployeeInvitation({
+        organizationId,
+        employee: linked,
+        authUser: confirmed,
+        profile: { ...invitedProfile, organization_id: "22222222-2222-4222-8222-222222222222" },
+        linkedEmployeeId: employee.id,
+      })).toEqual({ action: "refuse", reason: "linked-elsewhere" });
+    });
+
+    it("sends nothing when the profile is missing", () => {
+      expect(planEmployeeInvitation({
+        organizationId,
+        employee: linked,
+        authUser: confirmed,
+        profile: null,
+        linkedEmployeeId: employee.id,
+      })).toEqual({ action: "refuse", reason: "linked-elsewhere" });
+    });
+
+    it("sends nothing when the account is linked to a different employee", () => {
+      expect(planEmployeeInvitation({
+        organizationId,
+        employee: linked,
+        authUser: confirmed,
+        profile: invitedProfile,
+        linkedEmployeeId: "55555555-5555-4555-8555-555555555555",
+      })).toEqual({ action: "refuse", reason: "linked-elsewhere" });
+    });
+
+    it("sends nothing when the employee is linked to a different account", () => {
+      expect(planEmployeeInvitation({
+        organizationId,
+        employee: { ...linked, user_id: "66666666-6666-4666-8666-666666666666" },
+        authUser: confirmed,
+        profile: invitedProfile,
+        linkedEmployeeId: employee.id,
+      })).toEqual({ action: "refuse", reason: "inconsistent-link" });
+    });
+
+    it("does not adopt a confirmed account for an employee with no link, even with an invited profile", () => {
+      expect(planEmployeeInvitation({
+        organizationId,
+        employee,
+        authUser: confirmed,
+        profile: invitedProfile,
+        linkedEmployeeId: null,
+      })).toEqual({ action: "refuse", reason: "confirmed-account" });
+    });
   });
 
   it("does not resend after the profile leaves the invited status", () => {

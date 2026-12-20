@@ -25,10 +25,19 @@ export type InvitationRefusalReason =
   | "inconsistent-link"
   | "email-mismatch";
 
+/**
+ * How a resend reaches an employee whose account is already provisioned.
+ * - invitation: the address is unconfirmed, so the invite email can be sent again.
+ * - sign-in-link: the employee opened an earlier link, which confirmed the
+ *   address, but never finished activation. Auth refuses to invite a confirmed
+ *   address, so a one-time sign-in link is sent instead.
+ */
+export type InvitationResendDelivery = "invitation" | "sign-in-link";
+
 export type InvitationPlan =
   | { action: "create" }
   | { action: "reuse"; authUserId: string }
-  | { action: "resend" }
+  | { action: "resend"; delivery: InvitationResendDelivery }
   | { action: "refuse"; reason: InvitationRefusalReason };
 
 export function planEmployeeInvitation(input: {
@@ -63,19 +72,18 @@ export function planEmployeeInvitation(input: {
     if (!authUser || authUser.id !== employee.user_id) {
       return { action: "refuse", reason: "inconsistent-link" };
     }
-    if (isConfirmed(authUser)) {
-      return { action: "refuse", reason: "confirmed-account" };
-    }
     if (!profile || profile.id !== authUser.id || profile.organization_id !== organizationId) {
       return { action: "refuse", reason: "linked-elsewhere" };
     }
+    // profiles.status is the activation record. Once it leaves invited, nothing
+    // is sent again, whether or not the address is confirmed.
     if (profile.status !== "invited") {
       return { action: "refuse", reason: "already-active" };
     }
     if (linkedEmployeeId && linkedEmployeeId !== employee.id) {
       return { action: "refuse", reason: "linked-elsewhere" };
     }
-    return { action: "resend" };
+    return { action: "resend", delivery: isConfirmed(authUser) ? "sign-in-link" : "invitation" };
   }
 
   if (!authUser) return { action: "create" };

@@ -52,6 +52,8 @@ type AdminOptions = {
   linkError?: { message: string } | null;
   createResult?: { data: { user: { id: string } | null }; error: { code?: string; status?: number; message?: string } | null };
   inviteResult?: { data: { user: { id: string } | null }; error: { code?: string; status?: number } | null };
+  signInLinkResult?: { data: { user: null; session: null }; error: { code?: string; status?: number } | null };
+  signInLinkThrows?: boolean;
   deleteResult?: { data: { user: null }; error: { message: string } | null };
   createThrows?: boolean;
   provisionThrows?: boolean;
@@ -86,6 +88,7 @@ function adminClient(options: AdminOptions = {}) {
   const createAttrs: unknown[] = [];
   const inviteCalls: Array<{ email: string; redirectTo?: string }> = [];
   const deleteCalls: Array<{ id: string; soft: boolean }> = [];
+  const signInLinkCalls: unknown[] = [];
   const provisionArgs: unknown[] = [];
   let lookupIndex = 0;
 
@@ -94,6 +97,7 @@ function adminClient(options: AdminOptions = {}) {
     createAttrs,
     inviteCalls,
     deleteCalls,
+    signInLinkCalls,
     provisionArgs,
     rpc: vi.fn(async (fn: string, args: Record<string, string>) => {
       calls.push(fn);
@@ -130,6 +134,12 @@ function adminClient(options: AdminOptions = {}) {
       }),
     })),
     auth: {
+      signInWithOtp: vi.fn(async (credentials: unknown) => {
+        calls.push("signInWithOtp");
+        signInLinkCalls.push(credentials);
+        if (options.signInLinkThrows) throw new Error("sign-in link delivery failed");
+        return options.signInLinkResult ?? { data: { user: null, session: null }, error: null };
+      }),
       admin: {
         createUser: vi.fn(async (attrs: unknown) => {
           calls.push("createUser");
@@ -331,6 +341,119 @@ describe("inviteEmployeeAction", () => {
     expect(admin.calls).toEqual(["lookup_auth_user_by_email", "inviteUserByEmail"]);
     expect(admin.provisionArgs).toEqual([]);
     expect(admin.deleteCalls).toEqual([]);
+    expect(admin.auth.signInWithOtp).not.toHaveBeenCalled();
+  });
+
+  describe("when the employee opened a link but never set a password", () => {
+    const CONFIRMED = { id: AUTH_ID, email: EMAIL, email_confirmed_at: "2026-01-01T00:00:00Z" };
+    const linkedRow = () => employeeRow({ user_id: AUTH_ID, employment_status: "invited" });
+    const invitedProfile = { [AUTH_ID]: { id: AUTH_ID, organization_id: ORG, status: "invited" } };
+    const link = { [AUTH_ID]: { id: EMPLOYEE_ID } };
+
+    it("sends a fresh sign-in link instead of refusing", async () => {
+      const { admin } = install(linkedRow(), { lookup: [CONFIRMED], profiles: invitedProfile, links: link });
+      const result = await inviteEmployeeAction({ employeeId: EMPLOYEE_ID });
+
+      expect(result).toEqual({ success: true, message: "Employee invitation sent." });
+      expect(admin.calls).toEqual(["lookup_auth_user_by_email", "signInWithOtp"]);
+      expect(admin.signInLinkCalls).toEqual([{
+        email: EMAIL,
+        options: { shouldCreateUser: false, emailRedirectTo: REDIRECT },
+      }]);
+      expect(admin.auth.admin.inviteUserByEmail).not.toHaveBeenCalled();
+      expect(admin.auth.admin.createUser).not.toHaveBeenCalled();
+      expect(admin.provisionArgs).toEqual([]);
+      expect(admin.deleteCalls).toEqual([]);
+      expect(mocks.revalidatePath).toHaveBeenCalledWith("/dashboard/employees");
+    });
+
+    it.each(["active", "suspended", "archived"])(
+      "sends nothing once the profile is %s",
+      async (status) => {
+        const { admin } = install(linkedRow(), {
+          lookup: [CONFIRMED],
+          profiles: { [AUTH_ID]: { id: AUTH_ID, organization_id: ORG, status } },
+          links: link,
+        });
+        const result = await inviteEmployeeAction({ employeeId: EMPLOYEE_ID });
+
+        expect(result).toEqual({ success: false, message: "This employee is not eligible for an invitation." });
+        expect(admin.calls).toEqual(["lookup_auth_user_by_email"]);
+        expect(admin.auth.signInWithOtp).not.toHaveBeenCalled();
+        expect(admin.auth.admin.inviteUserByEmail).not.toHaveBeenCalled();
+      }
+    );
+
+    it("sends nothing when the confirmed account belongs to another organization", async () => {
+      const { admin } = install(linkedRow(), {
+        lookup: [CONFIRMED],
+        profiles: { [AUTH_ID]: { id: AUTH_ID, organization_id: OTHER_ORG, status: "invited" } },
+        links: link,
+      });
+      const result = await inviteEmployeeAction({ employeeId: EMPLOYEE_ID });
+
+      expect(result.success).toBe(false);
+      expect(admin.auth.signInWithOtp).not.toHaveBeenCalled();
+      expect(admin.auth.admin.inviteUserByEmail).not.toHaveBeenCalled();
+    });
+
+    it("sends nothing to a suspended employee", async () => {
+      const { admin } = install(employeeRow({ user_id: AUTH_ID, employment_status: "suspended" }), {
+        lookup: [CONFIRMED],
+        profiles: invitedProfile,
+        links: link,
+      });
+      const result = await inviteEmployeeAction({ employeeId: EMPLOYEE_ID });
+
+      expect(result).toEqual({ success: false, message: "This employee is not eligible for an invitation." });
+      expect(admin.auth.signInWithOtp).not.toHaveBeenCalled();
+    });
+
+    it("reports a failed send and leaves the account in place", async () => {
+      const { admin } = install(linkedRow(), {
+        lookup: [CONFIRMED],
+        profiles: invitedProfile,
+        links: link,
+        signInLinkResult: {
+          data: { user: null, session: null },
+          error: { code: "over_email_send_rate_limit", status: 429 },
+        },
+      });
+      const result = await inviteEmployeeAction({ employeeId: EMPLOYEE_ID });
+
+      expect(result.success).toBe(false);
+      expect(result.message).toContain("could not be sent");
+      expect(admin.auth.admin.deleteUser).not.toHaveBeenCalled();
+      expect(admin.auth.admin.inviteUserByEmail).not.toHaveBeenCalled();
+    });
+
+    it("reports a failed send when the request throws", async () => {
+      const { admin } = install(linkedRow(), {
+        lookup: [CONFIRMED],
+        profiles: invitedProfile,
+        links: link,
+        signInLinkThrows: true,
+      });
+      const result = await inviteEmployeeAction({ employeeId: EMPLOYEE_ID });
+
+      expect(result.success).toBe(false);
+      expect(admin.auth.admin.deleteUser).not.toHaveBeenCalled();
+    });
+  });
+
+  it("does not send a sign-in link to a confirmed account the employee is not linked to", async () => {
+    const { admin } = install(employeeRow(), {
+      lookup: [{ id: AUTH_ID, email: EMAIL, email_confirmed_at: "2026-01-01T00:00:00Z" }],
+    });
+    const result = await inviteEmployeeAction({ employeeId: EMPLOYEE_ID });
+
+    expect(result).toEqual({
+      success: false,
+      message: "Invitation could not be sent. The address may already have an account.",
+    });
+    expect(admin.calls).toEqual(["lookup_auth_user_by_email"]);
+    expect(admin.auth.signInWithOtp).not.toHaveBeenCalled();
+    expect(admin.auth.admin.inviteUserByEmail).not.toHaveBeenCalled();
   });
 
   it("does not delete a provisioned account when the invitation email fails", async () => {
