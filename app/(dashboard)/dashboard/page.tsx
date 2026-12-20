@@ -20,6 +20,8 @@ import {
   Megaphone,
 } from "lucide-react";
 import Link from "next/link";
+import { countOpenOnboarding, loadOwnOnboardingSummary } from "@/features/onboarding/dashboard";
+import type { Employee, OnboardingAssignment } from "@/types/database.types";
 
 export default async function DashboardPage() {
   const session = await requireAuth();
@@ -29,6 +31,9 @@ export default async function DashboardPage() {
 
   // 1. Employee Dashboard Foundation (Section 16)
   if (role === "employee") {
+    const onboarding = organization
+      ? await loadOwnOnboardingSummary(organization.id, session.id)
+      : { assignment: null, outstanding: 0, nextItem: null };
     return (
       <div className="space-y-6">
         <div>
@@ -68,7 +73,9 @@ export default async function DashboardPage() {
             <CardHeader>
               <CardTitle className="text-base flex items-center justify-between">
                 <span>My Tasks</span>
-                <Badge variant="outline">2 Remaining</Badge>
+                <Badge variant="outline">
+                  {onboarding.outstanding > 0 ? `${onboarding.outstanding} Remaining` : "1 Remaining"}
+                </Badge>
               </CardTitle>
               <CardDescription>Action items requiring your attention</CardDescription>
             </CardHeader>
@@ -84,16 +91,31 @@ export default async function DashboardPage() {
                 </Button>
               </div>
 
-              <div className="flex items-start space-x-3 rounded-lg border p-3 bg-muted/20">
-                <Clock className="h-4 w-4 text-amber-600 mt-0.5" />
-                <div className="flex-1">
-                  <p className="text-sm font-medium text-foreground">Submit onboarding document</p>
-                  <p className="text-xs text-muted-foreground">Upload identification document</p>
+              {onboarding.nextItem ? (
+                <div className="flex items-start space-x-3 rounded-lg border p-3 bg-muted/20">
+                  <Clock className="h-4 w-4 text-amber-600 mt-0.5" />
+                  <div className="flex-1">
+                    <p className="text-sm font-medium text-foreground">{onboarding.nextItem.title}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {onboarding.assignment?.progress_percent ?? 0}% of onboarding complete
+                    </p>
+                  </div>
+                  <Button asChild variant="ghost" size="sm" className="h-7 text-xs">
+                    <Link href="/dashboard/onboarding">View</Link>
+                  </Button>
                 </div>
-                <Button asChild variant="ghost" size="sm" className="h-7 text-xs">
-                  <Link href="/dashboard/onboarding">View</Link>
-                </Button>
-              </div>
+              ) : (
+                <div className="flex items-start space-x-3 rounded-lg border p-3 bg-muted/20">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600 mt-0.5" />
+                  <div className="flex-1">
+                    <p className="text-sm font-medium text-foreground">Onboarding checklist</p>
+                    <p className="text-xs text-muted-foreground">No outstanding onboarding items</p>
+                  </div>
+                  <Button asChild variant="ghost" size="sm" className="h-7 text-xs">
+                    <Link href="/dashboard/onboarding">View</Link>
+                  </Button>
+                </div>
+              )}
             </CardContent>
           </Card>
 
@@ -151,6 +173,7 @@ export default async function DashboardPage() {
 
   // 2. Manager Dashboard Foundation (Section 16)
   if (role === "manager") {
+    const openOnboarding = organization ? await countOpenOnboarding(organization.id) : 0;
     return (
       <div className="space-y-6">
         <div>
@@ -183,8 +206,8 @@ export default async function DashboardPage() {
           />
           <StatCard
             title="Onboarding Hires"
-            value="1 In Progress"
-            description="New hire completing tasks"
+            value={`${openOnboarding} In Progress`}
+            description="Direct reports completing onboarding"
             icon={UserCheck}
           />
         </div>
@@ -246,6 +269,8 @@ export default async function DashboardPage() {
 
   // 3. HR Admin Dashboard Foundation (Section 16)
   if (role === "hr_admin") {
+    const openOnboarding = organization ? await countOpenOnboarding(organization.id) : 0;
+    const pipeline = organization ? await loadOnboardingPipeline(organization.id) : [];
     return (
       <div className="space-y-6">
         <div>
@@ -278,7 +303,7 @@ export default async function DashboardPage() {
           />
           <StatCard
             title="Active Onboarding"
-            value="4"
+            value={String(openOnboarding)}
             description="New hires in onboarding flow"
             icon={UserCheck}
           />
@@ -319,24 +344,21 @@ export default async function DashboardPage() {
               <CardDescription>New employee checklist progress</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              <div className="rounded-lg border p-3 bg-muted/20 space-y-1.5">
-                <div className="flex justify-between text-xs">
-                  <span className="font-semibold text-foreground">Samuel Adeyemi (Engineering)</span>
-                  <span className="text-muted-foreground">75% Complete</span>
-                </div>
-                <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
-                  <div className="h-full bg-primary rounded-full w-3/4" />
-                </div>
-              </div>
-              <div className="rounded-lg border p-3 bg-muted/20 space-y-1.5">
-                <div className="flex justify-between text-xs">
-                  <span className="font-semibold text-foreground">Ngozi Eze (Marketing)</span>
-                  <span className="text-muted-foreground">40% Complete</span>
-                </div>
-                <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
-                  <div className="h-full bg-primary rounded-full w-2/5" />
-                </div>
-              </div>
+              {pipeline.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No onboarding is in progress.</p>
+              ) : (
+                pipeline.map((row) => (
+                  <div key={row.id} className="rounded-lg border p-3 bg-muted/20 space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="font-semibold text-foreground">{row.name}</span>
+                      <span className="text-muted-foreground">{row.progress}% Complete</span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                      <div className="h-full bg-primary rounded-full" style={{ width: `${row.progress}%` }} />
+                    </div>
+                  </div>
+                ))
+              )}
             </CardContent>
           </Card>
         </div>
@@ -469,6 +491,38 @@ export default async function DashboardPage() {
       </div>
     </div>
   );
+}
+
+async function loadOnboardingPipeline(organizationId: string) {
+  const supabase = createClient();
+  const { data: assignments } = await supabase
+    .from("onboarding_assignments")
+    .select("*")
+    .eq("organization_id", organizationId)
+    .eq("status", "in_progress")
+    .order("started_at", { ascending: false })
+    .limit(5);
+  const rows = (assignments as OnboardingAssignment[] | null) ?? [];
+  if (rows.length === 0) return [];
+
+  const { data: employees } = await supabase
+    .from("employees")
+    .select("id, first_name, last_name")
+    .eq("organization_id", organizationId)
+    .in(
+      "id",
+      rows.map((row) => row.employee_id)
+    );
+  const people = (employees as Pick<Employee, "id" | "first_name" | "last_name">[] | null) ?? [];
+
+  return rows.map((row) => {
+    const person = people.find((employee) => employee.id === row.employee_id);
+    return {
+      id: row.id,
+      name: person ? formatFullName(person.first_name, person.last_name) : "Employee",
+      progress: row.progress_percent,
+    };
+  });
 }
 
 type DepartmentHeadcount = {

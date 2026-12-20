@@ -11,6 +11,15 @@ export type ProfileStatus = "active" | "suspended" | "archived" | "invited";
 export type DepartmentStatus = "active" | "archived";
 export type EmploymentStatus = "invited" | "onboarding" | "active" | "suspended" | "offboarded";
 export type EmploymentType = "full_time" | "part_time" | "contract" | "intern";
+export type OnboardingTemplateStatus = "active" | "archived";
+export type OnboardingAssignmentStatus = "in_progress" | "completed" | "cancelled";
+export type OnboardingItemType = "task" | "document";
+export type OnboardingItemStatus =
+  | "pending"
+  | "completed"
+  | "submitted"
+  | "approved"
+  | "revision_requested";
 
 export type RoleType = "organization_admin" | "hr_admin" | "manager" | "employee";
 
@@ -98,6 +107,80 @@ export type RolePermission = {
 export type ProfileRole = {
   profile_id: string;
   role_id: string;
+};
+
+export type OnboardingTemplate = {
+  id: string;
+  organization_id: string;
+  name: string;
+  description: string | null;
+  status: OnboardingTemplateStatus;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type OnboardingTemplateItem = {
+  id: string;
+  organization_id: string;
+  template_id: string;
+  title: string;
+  description: string | null;
+  item_type: OnboardingItemType;
+  required: boolean;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type OnboardingAssignment = {
+  id: string;
+  organization_id: string;
+  employee_id: string;
+  template_id: string | null;
+  template_name: string;
+  status: OnboardingAssignmentStatus;
+  progress_percent: number;
+  started_at: string;
+  completed_at: string | null;
+  completed_by: string | null;
+  last_reminded_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type OnboardingAssignmentItem = {
+  id: string;
+  organization_id: string;
+  assignment_id: string;
+  employee_id: string;
+  title: string;
+  description: string | null;
+  item_type: OnboardingItemType;
+  required: boolean;
+  sort_order: number;
+  status: OnboardingItemStatus;
+  review_note: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  storage_path: string | null;
+  file_name: string | null;
+  file_size: number | null;
+  content_type: string | null;
+  uploaded_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type OnboardingReminder = {
+  id: string;
+  organization_id: string;
+  assignment_id: string;
+  employee_id: string;
+  outstanding_count: number;
+  created_at: string;
+  acknowledged_at: string | null;
 };
 
 export type Database = {
@@ -293,6 +376,140 @@ export type Database = {
         };
         Relationships: any[];
       };
+      onboarding_templates: {
+        Row: OnboardingTemplate & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          name: string;
+          description?: string | null;
+          status?: OnboardingTemplateStatus;
+          created_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+          [key: string]: any;
+        };
+        Update: {
+          id?: string;
+          organization_id?: string;
+          name?: string;
+          description?: string | null;
+          status?: OnboardingTemplateStatus;
+          created_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
+      onboarding_template_items: {
+        Row: OnboardingTemplateItem & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          template_id: string;
+          title: string;
+          description?: string | null;
+          item_type: OnboardingItemType;
+          required?: boolean;
+          sort_order?: number;
+          created_at?: string;
+          updated_at?: string;
+          [key: string]: any;
+        };
+        Update: {
+          id?: string;
+          organization_id?: string;
+          template_id?: string;
+          title?: string;
+          description?: string | null;
+          item_type?: OnboardingItemType;
+          required?: boolean;
+          sort_order?: number;
+          created_at?: string;
+          updated_at?: string;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
+      onboarding_assignments: {
+        Row: OnboardingAssignment & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          employee_id: string;
+          template_id?: string | null;
+          template_name: string;
+          status?: OnboardingAssignmentStatus;
+          progress_percent?: number;
+          started_at?: string;
+          completed_at?: string | null;
+          completed_by?: string | null;
+          last_reminded_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+          [key: string]: any;
+        };
+        Update: {
+          id?: string;
+          organization_id?: string;
+          employee_id?: string;
+          template_id?: string | null;
+          template_name?: string;
+          status?: OnboardingAssignmentStatus;
+          progress_percent?: number;
+          started_at?: string;
+          completed_at?: string | null;
+          completed_by?: string | null;
+          last_reminded_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
+      onboarding_assignment_items: {
+        Row: OnboardingAssignmentItem & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          assignment_id: string;
+          employee_id: string;
+          title: string;
+          description?: string | null;
+          item_type: OnboardingItemType;
+          required?: boolean;
+          sort_order?: number;
+          status?: OnboardingItemStatus;
+          [key: string]: any;
+        };
+        Update: {
+          id?: string;
+          status?: OnboardingItemStatus;
+          review_note?: string | null;
+          acknowledged_at?: string | null;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
+      onboarding_reminders: {
+        Row: OnboardingReminder & { [key: string]: any };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          assignment_id: string;
+          employee_id: string;
+          outstanding_count: number;
+          created_at?: string;
+          acknowledged_at?: string | null;
+          [key: string]: any;
+        };
+        Update: {
+          acknowledged_at?: string | null;
+          [key: string]: any;
+        };
+        Relationships: any[];
+      };
       profile_roles: {
         Row: ProfileRole & { [key: string]: any };
         Insert: {
@@ -335,6 +552,36 @@ export type Database = {
       activate_invited_profile: {
         Args: Record<PropertyKey, never>;
         Returns: undefined;
+      };
+      initiate_employee_onboarding: {
+        Args: { p_employee_id: string; p_template_id: string };
+        Returns: string;
+      };
+      complete_onboarding_task: {
+        Args: { p_item_id: string };
+        Returns: undefined;
+      };
+      submit_onboarding_document: {
+        Args: {
+          p_item_id: string;
+          p_storage_path: string;
+          p_file_name: string;
+          p_file_size: number;
+          p_content_type: string;
+        };
+        Returns: undefined;
+      };
+      review_onboarding_item: {
+        Args: { p_item_id: string; p_decision: string; p_note: string | null };
+        Returns: undefined;
+      };
+      complete_employee_onboarding: {
+        Args: { p_assignment_id: string };
+        Returns: undefined;
+      };
+      record_due_onboarding_reminders: {
+        Args: Record<PropertyKey, never>;
+        Returns: number;
       };
     };
     Enums: {

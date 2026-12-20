@@ -130,6 +130,9 @@ Employee invitations only work when two email templates link to `/auth/confirm`.
 
 **Authentication → URL Configuration → Site URL** must be the address of this app, with no trailing slash. The local Supabase stack reads the same templates from `supabase/templates`.
 
+### Onboarding documents
+Phase 3 stores onboarding uploads in the private Supabase Storage bucket `onboarding-documents`. Apply `supabase/migrations/20260110000000_phase3_onboarding.sql` before using checklists. Account activation moves an invited employee to `onboarding`. HR marks onboarding complete to set the employee `active`.
+
 ### 4. Start Development Server
 ```bash
 npm run dev
