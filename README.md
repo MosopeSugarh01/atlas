@@ -134,13 +134,16 @@ Employee invitations only work when two email templates link to `/auth/confirm`.
 Phase 3 stores onboarding uploads in the private Supabase Storage bucket `onboarding-documents`. Apply `supabase/migrations/20260110000000_phase3_onboarding.sql` before using checklists. Account activation moves an invited employee to `onboarding`. HR marks onboarding complete to set the employee `active`.
 
 ### Leave management
-Phase 4 stores leave types, holidays, balances, requests, and request history. Apply `supabase/migrations/20260111000000_phase4_leave.sql` before using leave. Duration excludes weekends and organization holidays. Email alerts stay in Phase 8; request status is shown on the leave page.
+Phase 4 stores leave types, holidays, balances, requests, and request history. Apply `supabase/migrations/20260111000000_phase4_leave.sql` before using leave. Duration excludes weekends and organization holidays. Leave status changes also appear in the Phase 8 notification center.
 
 ### HR requests
-Phase 5 stores HR request categories, tickets, attachments, and ticket history. Apply `supabase/migrations/20260112000000_phase5_hr_requests.sql` before using the queue. Attachments live in the private `hr-request-attachments` bucket. Email alerts stay in Phase 8; ticket status is shown on the HR Requests page.
+Phase 5 stores HR request categories, tickets, attachments, and ticket history. Apply `supabase/migrations/20260112000000_phase5_hr_requests.sql` before using the queue. Attachments live in the private `hr-request-attachments` bucket. Ticket status changes also appear in the Phase 8 notification center.
 
 ### Knowledge store
 Phase 6 stores company documents, version history, and access policies. Apply `supabase/migrations/20260113000000_phase6_knowledge_store.sql` before using Documents & Knowledge. Files live in the private `knowledge-documents` bucket. Employees can search and open only authorized current versions. Vector indexing and the AI assistant stay in Phase 7.
+
+### Communication
+Phase 8 stores announcements, the in-app notification log, and notification preferences. Apply `supabase/migrations/20260114000000_phase8_communication.sql` before using Announcements or Notifications. HR can draft, target, schedule, publish, and archive announcements. Employees see relevant published announcements on the dashboard. Workflow events write a persistent notification log. Set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` to send transactional email; in-app notifications still work without them. Critical broadcasts create an immediate in-app alert.
 
 ### 4. Start Development Server
 ```bash

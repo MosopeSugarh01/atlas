@@ -7,6 +7,7 @@ import { PERMISSIONS } from "@/types/permissions.types";
 import { ActionResult } from "@/types/auth.types";
 import { hasPermission } from "@/lib/permissions/rbac";
 import { rethrowIfRedirect, sanitizeErrorMessage } from "@/lib/utils/error";
+import { deliverPendingNotificationEmails } from "@/features/notifications/email";
 import {
   HR_REQUEST_ATTACHMENT_BUCKET,
   hrRequestAttachmentPath,
@@ -80,6 +81,7 @@ export async function submitHrRequestAction(rawData: unknown): Promise<ActionRes
       return { success: false, message: requestErrorMessage(error, "The HR request could not be submitted.") };
     }
 
+    await deliverPendingNotificationEmails();
     refreshRequests();
     return { success: true, data: { id: data as string }, message: "HR request submitted." };
   } catch (error) {
@@ -260,6 +262,7 @@ export async function assignHrRequestAction(rawData: unknown): Promise<ActionRes
       return { success: false, message: requestErrorMessage(error, "The request could not be assigned.") };
     }
 
+    await deliverPendingNotificationEmails();
     refreshRequests();
     return { success: true, message: "Request assigned." };
   } catch (error) {
@@ -286,6 +289,7 @@ export async function updateHrRequestStatusAction(rawData: unknown): Promise<Act
       return { success: false, message: requestErrorMessage(error, "The request status could not be updated.") };
     }
 
+    await deliverPendingNotificationEmails();
     refreshRequests();
     return { success: true, message: "Request status updated." };
   } catch (error) {

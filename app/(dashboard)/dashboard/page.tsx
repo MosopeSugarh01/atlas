@@ -28,7 +28,9 @@ import {
 } from "@/features/leave/dashboard";
 import { countOpenHrRequests, loadOpenHrRequests } from "@/features/requests/dashboard";
 import { hrRequestStatusLabel } from "@/features/requests/status";
-import type { Employee, HrRequest, LeaveRequest, OnboardingAssignment } from "@/types/database.types";
+import { loadDashboardAnnouncements } from "@/features/announcements/dashboard";
+import { announcementAudienceLabel, formatAnnouncementWhen } from "@/features/announcements/access";
+import type { Announcement, Employee, HrRequest, LeaveRequest, OnboardingAssignment } from "@/types/database.types";
 
 export default async function DashboardPage() {
   const session = await requireAuth();
@@ -56,6 +58,7 @@ export default async function DashboardPage() {
     const openHrRequests = organization
       ? await countOpenHrRequests(organization.id, (ownEmployee as { id: string } | null)?.id ?? null)
       : 0;
+    const announcements = organization ? await loadDashboardAnnouncements() : [];
     return (
       <div className="space-y-6">
         <div>
@@ -150,19 +153,28 @@ export default async function DashboardPage() {
               </CardTitle>
               <CardDescription>Latest company updates and broadcasts</CardDescription>
             </CardHeader>
-            <CardContent>
-              <div className="rounded-lg border bg-muted/20 p-4">
-                <div className="flex items-center justify-between">
-                  <Badge variant="info" className="text-[10px]">Company Broadcast</Badge>
-                  <span className="text-[11px] text-muted-foreground">Today</span>
-                </div>
-                <h4 className="mt-2 text-sm font-semibold text-foreground">
-                  Welcome to the Atlas Platform
-                </h4>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Your organization is now powered by Atlas for leave management, documents, and HR self-service.
-                </p>
-              </div>
+            <CardContent className="space-y-3">
+              {announcements.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No announcements for you yet.</p>
+              ) : (
+                announcements.map((announcement: Announcement) => (
+                  <div key={announcement.id} className="rounded-lg border bg-muted/20 p-4">
+                    <div className="flex items-center justify-between">
+                      <Badge variant={announcement.priority === "critical" ? "destructive" : "info"} className="text-[10px]">
+                        {announcementAudienceLabel(announcement.audience_type, null, announcement.allowed_roles)}
+                      </Badge>
+                      <span className="text-[11px] text-muted-foreground">
+                        {formatAnnouncementWhen(announcement.published_at)}
+                      </span>
+                    </div>
+                    <h4 className="mt-2 text-sm font-semibold text-foreground">{announcement.title}</h4>
+                    <p className="mt-1 text-xs text-muted-foreground">{announcement.body}</p>
+                  </div>
+                ))
+              )}
+              <Button asChild variant="ghost" size="sm" className="h-7 px-0 text-xs">
+                <Link href="/dashboard/announcements">View all announcements</Link>
+              </Button>
             </CardContent>
           </Card>
         </div>

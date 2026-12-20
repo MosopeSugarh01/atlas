@@ -7,6 +7,7 @@ import { PERMISSIONS } from "@/types/permissions.types";
 import { ActionResult } from "@/types/auth.types";
 import { hasPermission } from "@/lib/permissions/rbac";
 import { rethrowIfRedirect, sanitizeErrorMessage } from "@/lib/utils/error";
+import { deliverPendingNotificationEmails } from "@/features/notifications/email";
 import {
   ONBOARDING_DOCUMENT_BUCKET,
   onboardingDocumentPath,
@@ -160,6 +161,7 @@ export async function initiateOnboardingAction(rawData: unknown): Promise<Action
     if (error) {
       return { success: false, message: onboardingRpcMessage(error.message) };
     }
+    await deliverPendingNotificationEmails();
     refreshOnboarding();
     return { success: true, message: "Onboarding started." };
   } catch (error) {
@@ -383,6 +385,7 @@ export async function recordDueOnboardingReminders(): Promise<void> {
   if (error) {
     console.error("[onboarding reminders]", error.message);
   }
+  await deliverPendingNotificationEmails();
 }
 
 function onboardingRpcMessage(message: string): string {
